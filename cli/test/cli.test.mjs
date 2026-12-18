@@ -99,7 +99,11 @@ test('help and schema are offline', async t => {
       'mesh.run-tool', 'mesh.auto-uv', 'mesh.auto-retopo', 'mesh.repair', 'mesh.auto-rig',
       'mesh.optimize', 'mesh.move-pivot', 'mesh.transfer-rig', 'mesh.inspect', 'mesh.convert-fbx',
       'mesh.bake-maps', 'mesh.generate-lods', 'mesh.generate-collision', 'mesh.export', 'mesh.describe', 'mesh.edit-parts',
-      'batch.get', 'batch.update', 'batch.add-groups', 'batch.update-group', 'batch.remove-groups', 'batch.run'],
+      'batch.get', 'batch.update', 'batch.add-groups', 'batch.update-group', 'batch.remove-groups', 'batch.run',
+      'animation.describe-rig', 'animation.inspect-rig', 'animation.annotate-rig', 'animation.rig-rigid-parts',
+      'animation.analyze-shape', 'animation.build-rig', 'animation.rename-bones', 'animation.add-bone',
+      'animation.split-bone', 'animation.rebind-weights', 'animation.preview', 'animation.save',
+      'animation.list', 'animation.list-motion-library', 'animation.publish', 'animation.delete'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

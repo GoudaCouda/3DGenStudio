@@ -62,12 +62,13 @@ export function createCliApi(origin, { writeTimeoutMs = 60000 } = {}) {
     sseTimeoutMs: writeTimeoutMs,
     sseError: (code, apiPath) => new StudioError(code, 'POST /api' + apiPath),
     fetch: async (input, init = {}) => {
-      const binary = typeof input === 'string' && input.startsWith(selectedOrigin + '/assets/')
+      const binaryPrefix = ['/assets/', '/resources/animations/'].find(prefix =>
+        typeof input === 'string' && input.startsWith(selectedOrigin + prefix))
       const eventStream = new Headers(init.headers).get('accept') === 'text/event-stream'
       const url = new URL(input)
       const method = init.method ?? 'GET'
       if (url.origin !== selectedOrigin || url.username || url.password ||
-          (binary && !url.pathname.startsWith('/assets/'))) {
+          (binaryPrefix && !url.pathname.startsWith(binaryPrefix))) {
         throw new StudioError('INVALID_ARGUMENT', method)
       }
       const operation = method + ' ' + url.pathname
@@ -100,7 +101,7 @@ export function createCliApi(origin, { writeTimeoutMs = 60000 } = {}) {
           streaming = true
           return response
         }
-        if (binary) {
+        if (binaryPrefix) {
           if (response.status === 204) throw new StudioError('INVALID_RESPONSE', operation)
           clearTimeout(timeout)
           timeout = setTimeout(expire, 60000)

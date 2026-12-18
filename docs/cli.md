@@ -232,6 +232,21 @@ printf '%s\n' '{"projectId":12,"groups":[2],"stages":[3],"mode":"restart"}' | no
 
 Use one runner per project at a time. The CLI checks for an active Batch page run and in-flight batch cards before starting or editing. These checks do not reserve the project across simultaneous clients. `maxSeconds` limits when the CLI starts additional cells. A built-in action in flight can finish beyond that budget. For a timed-out or uncertain ComfyUI cell, check the returned `promptId` with `workflows status`, then inspect the saved results before resuming. When the cell has no linked result, the CLI can recover a saved output with that cell’s metadata and attempt to link it on continue. A missing progress snapshot is inconclusive.
 
+## Animation and rigging
+
+Use `animation describe-rig` to read a GLB’s body plan, facing, chains and clips. Set `bones:true` for exact bone names. Use `animation inspect-rig` for deformation and weight checks. Its issues include `fixCommand` and `fixArgs` where Studio identifies a fix. Correct facing or chain labels with `animation annotate-rig`. Profile updates merge by default. Replacing or clearing a profile requires `replace:true` and `--confirm`.
+
+Use `animation analyze-shape` and `animation build-rig` for an organic shape. Shape-skeleton extraction needs the mesh-tools service. For mechanical pieces, use `animation rig-rigid-parts` with islands or part numbers from `mesh describe`. Its Smart Segmentation mode also uses the mesh-tools service. `animation rename-bones`, `animation add-bone`, `animation split-bone` and `animation rebind-weights` edit existing skins. These commands default to a new version. Replacing the selected file requires `saveMode:"replace"` and `--confirm`.
+
+```sh
+node cli/index.js schema animation.preview
+printf '%s\n' '{"projectId":12,"assetId":8,"clip":"Idle","frames":4}' | node cli/index.js animation preview --json -
+```
+
+`animation preview` accepts exactly one of `pose`, `spec`, or a stored `clip`. Open the returned local PNG in `preview.path` and check any motion diagnostics before saving. `animation save` bakes a spec into the GLB and preserves other clips. It replaces a clip with the same name in the output version. `animation list` with a clip `name` returns its saved spec when available. `animation list-motion-library` lists retargeting sources, `animation publish` copies a clip into Studio’s custom library, and `animation delete` removes one clip with `--confirm`.
+
+To export, choose the saved version ID. Use `mesh export` for the GLB with its embedded clips or `mesh convert-fbx` for Blender conversion with animation takes. Both write to the CLI machine and protect existing files.
+
 ## Control output size
 
 ```sh
@@ -253,7 +268,7 @@ Discovery checks targets in the following order.
    - The platform app data directory for Studio (`%APPDATA%/3DGenStudio` on Windows, `~/Library/Application Support/3DGenStudio` on macOS or `$XDG_CONFIG_HOME/3DGenStudio` on Linux, with `~/.config` as the Linux default).
 5. `http://127.0.0.1:3001`.
 
-The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per provider action request and ten minutes per local mesh operation request, including processing streams. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
+The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per provider action request and ten minutes per local mesh or rigging operation request, including processing streams. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
 
 ## Errors and exit status
 

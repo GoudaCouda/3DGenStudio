@@ -1,11 +1,9 @@
-import fs from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
 import { absoluteFolder, localFileName, localSource, storageReference } from './asset-paths.js'
 import { z } from 'zod'
 import { registerAssetTools, validateTagMode } from '../mcp/tools/assets.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
+import { writePreviewFile } from './preview-file.js'
 
 const sharedAssetCommand = sharedCommands(registerAssetTools, ['projectId', 'assetId'])
 const detail = z.enum(['compact', 'full']).default('compact')
@@ -28,22 +26,8 @@ function validateLibraryReference({ kind, type, filename, filePath, name }) {
   if (name !== undefined && !name.trim()) throw new StudioError('INVALID_ARGUMENT', 'cli')
 }
 
-const previewExtensions = new Map([
-  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'],
-])
-
 async function writePreview({ image, text }) {
-  const extension = previewExtensions.get(image.mimeType)
-  if (!extension) throw new StudioError('INVALID_RESPONSE', 'assets.view')
-  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-preview-'))
-  const file = path.join(folder, 'preview.' + extension)
-  try {
-    await fs.writeFile(file, Buffer.from(image.data, 'base64'), { flag: 'wx' })
-  } catch (error) {
-    await fs.rm(folder, { recursive: true, force: true }).catch(() => {})
-    throw error
-  }
-  return { path: file, mimeType: image.mimeType, description: text }
+  return { ...await writePreviewFile(Buffer.from(image.data, 'base64'), image.mimeType, 'assets.view'), description: text }
 }
 
 export const assetCommands = {

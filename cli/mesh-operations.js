@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { registerMeshToolTools } from '../mcp/tools/meshTools.js'
 import { absoluteFolder, localFileName } from './asset-paths.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
+import { writePreviewFile } from './preview-file.js'
 
 const mesh = sharedCommands(registerMeshToolTools, ['projectId', 'assetId', 'sourceAssetId'])
 const fixCommands = {
@@ -36,18 +36,6 @@ async function writeMeshFiles(folder, files) {
   } catch (error) {
     throw new StudioError(error.code === 'EEXIST' ? 'FILE_EXISTS' : 'FILE_WRITE_FAILED', 'write mesh output')
   }
-}
-
-async function writePreview(png) {
-  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-preview-'))
-  const file = path.join(folder, 'parts.png')
-  try {
-    await fs.writeFile(file, png, { flag: 'wx' })
-  } catch (error) {
-    await fs.rm(folder, { recursive: true, force: true }).catch(() => {})
-    throw error
-  }
-  return { path: file, mimeType: 'image/png' }
 }
 
 function validateParts(input) {
@@ -115,7 +103,7 @@ function meshCommand(tool, sideEffect, options = {}) {
       const { png, result } = outcome
       if (!png) return result
       try {
-        return { ...result, preview: await writePreview(png) }
+        return { ...result, preview: await writePreviewFile(png, 'image/png', tool, 'parts') }
       } catch {
         return { ...result, warnings: ['The parts preview could not be written to a temporary file.'] }
       }

@@ -6,6 +6,7 @@ import { workflowCommands } from './workflow-operations.js'
 import { actionCommands } from './action-operations.js'
 import { meshCommands } from './mesh-operations.js'
 import { batchCommands } from './batch-operations.js'
+import { animationCommands } from './animation-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -28,6 +29,7 @@ export const commands = {
   ...actionCommands,
   ...meshCommands,
   ...batchCommands,
+  ...animationCommands,
 }
 
 function invalidArgument() {

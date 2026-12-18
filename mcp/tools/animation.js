@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
-import { findProjectAsset, createProgressReporter } from '../client.js';
+import { createHash } from 'node:crypto';
+import { findProjectAsset, createProgressReporter, toolHandler } from '../client.js';
 import {
   openRig, renderRigViews, previewSpec, previewStoredClip, previewPose, bakeSpec, deleteClip,
   summarizeDescription, inspectRig, listClipsInJson, listClips, VIEWS,
@@ -153,16 +154,10 @@ async function loadRigged(api, projectId, assetId) {
     throw new Error(`Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; the animation tools read GLB meshes. Convert it first (the Mesh Editor saves GLB).`);
   }
   const buffer = Buffer.from(await api.fetchAssetBuffer(file));
-  let profile = null;
-  try {
-    const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
-    const meta = typeof record?.metadata === 'string' ? JSON.parse(record.metadata || '{}') : (record?.metadata || {});
-    profile = meta?.rigProfile || null;
-  } catch {
-    profile = null;
-  }
+  const metadata = await readMetadata(api, assetId);
+  const profile = metadata?.rigProfile || null;
   const { rig, description } = openRig(buffer, profile);
-  return { asset, buffer, profile, rig, description, metadata: await readMetadata(api, assetId) };
+  return { asset, buffer, profile, rig, description, metadata };
 }
 
 async function readMetadata(api, assetId) {
@@ -177,7 +172,7 @@ async function readMetadata(api, assetId) {
 // Save a rig edit as a new version and carry the rig profile across. The
 // editor save copies metadata, but a renamed bone must also be renamed in the
 // profile and in stored bone mappings, or both silently stop matching.
-async function saveRigEdit(api, notifyMutation, projectId, loaded, buffer, { saveMode = 'version', name, rename = null } = {}) {
+async function saveRigEdit(api, notifyMutation, projectId, loaded, buffer, { saveMode = 'version', name, rename = null, onSaved } = {}) {
   const { asset, profile, metadata } = loaded;
   let boneMappings = null;
   let nextProfile = profile;
@@ -197,6 +192,7 @@ async function saveRigEdit(api, notifyMutation, projectId, loaded, buffer, { sav
   }
   const saved = await saveVersion(api, asset, buffer, { saveMode, name, boneMappings });
   const savedId = saved?.id ?? saved?.asset?.id ?? asset.id;
+  onSaved?.({ sourceAssetId: asset.id, assetId: savedId });
   if (nextProfile && nextProfile !== profile) {
     await api.apiJson('PUT', `/assets/${savedId}/rig-profile`, { body: { rigProfile: nextProfile } });
   }
@@ -231,16 +227,16 @@ async function saveVersion(api, asset, buffer, { saveMode = 'version', name, bon
 
 const libraryCache = new Map();
 async function loadLibrarySpecies(api, species) {
-  const files = MOTION_LIBRARY[species];
+  const files = Object.hasOwn(MOTION_LIBRARY, species) ? MOTION_LIBRARY[species] : null;
   if (!files) throw new Error(`Unknown motion-library species "${species}". Available: ${Object.keys(MOTION_LIBRARY).join(', ')}.`);
   const out = [];
   for (const file of files) {
-    if (!libraryCache.has(file)) {
-      const res = await fetch(`${api.base}/resources/animations/${file}`);
-      if (!res.ok) throw new Error(`Could not load the motion library file ${file} (HTTP ${res.status}).`);
-      libraryCache.set(file, openRig(Buffer.from(await res.arrayBuffer())));
+    const key = `${api.base}|${file}`;
+    if (!libraryCache.has(key)) {
+      libraryCache.set(key, openRig(await api.fetchMotionBuffer(file)));
+      while (libraryCache.size > 20) libraryCache.delete(libraryCache.keys().next().value);
     }
-    out.push(libraryCache.get(file));
+    out.push(libraryCache.get(key));
   }
   return out;
 }
@@ -267,29 +263,24 @@ async function resolveSpecBase(api, projectId, loaded, rawSpec) {
   return { spec, base: built, report: built.report };
 }
 
-function imageResult(png, payload) {
-  return {
-    content: [
-      { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' },
-      { type: 'text', text: JSON.stringify(payload, null, 2) }
-    ]
-  };
+function imageResult(png, result) {
+  return { png, result };
 }
 
-function textResult(payload) {
-  return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+function textResult(result) {
+  return { result };
 }
 
 function guarded(fn) {
-  return async (args, extra) => {
-    try {
-      return await fn(args ?? {}, extra);
-    } catch (err) {
-      // "fetch failed" alone says nothing: name the network cause too.
-      const cause = err?.cause ? ` (${err.cause.code || err.cause.message || err.cause})` : '';
-      return { isError: true, content: [{ type: 'text', text: `${String(err?.message || err)}${cause}` }] };
-    }
-  };
+  return toolHandler(fn, ({ png, result }) => ({
+    content: [
+      ...(png ? [{ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }] : []),
+      { type: 'text', text: JSON.stringify(result, null, 2) }
+    ]
+  }), err => {
+    const cause = err?.cause ? ` (${err.cause.code || err.cause.message || err.cause})` : '';
+    return { isError: true, content: [{ type: 'text', text: `${String(err?.message || err)}${cause}` }] };
+  });
 }
 
 // ---- shape rigging (analyze_shape / build_rig) ------------------------------------------
@@ -330,7 +321,8 @@ async function loadShape(api, projectId, assetId, { replace = true, resolution, 
     buffer = stripSkin(buffer);
   }
   const without = [...new Set(exclude)].sort((a, b) => a - b);
-  const key = `${file}|${resolution || 160}|${without.join(',')}|${JSON.stringify(reading)}`;
+  const digest = createHash('sha256').update(buffer).digest('hex');
+  const key = `${digest}|${resolution || 160}|${without.join(',')}|${JSON.stringify(reading)}`;
   let payload = shapeSkeletonCache.get(key);
   if (!payload) {
     // Parts left out (props, a stand, debris) are not part of the BODY the
@@ -436,7 +428,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       replace: z.boolean().default(false).optional().describe('Replace the whole stored profile instead of merging into it. Pass replace:true with nothing else to clear it.')
     }
   }, guarded(async ({ projectId, assetId, forward, chainRenames, boneChains, contacts, notes, replace = false }) => {
-    const { asset, profile } = await loadRigged(api, projectId, assetId);
+    const { asset, buffer, profile } = await loadRigged(api, projectId, assetId);
     const base = replace ? {} : { ...(profile || {}) };
     if (forward !== undefined) base.forward = forward;
     if (chainRenames) base.chainRenames = { ...(base.chainRenames || {}), ...chainRenames };
@@ -445,7 +437,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     if (notes !== undefined) base.notes = notes;
     const saved = await api.apiJson('PUT', `/assets/${asset.id}/rig-profile`, { body: { rigProfile: base } });
     notifyMutation(projectId);
-    const { description } = await loadRigged(api, projectId, assetId);
+    const { description } = openRig(buffer, saved.rigProfile);
     return textResult({
       assetId: asset.id,
       rigProfile: saved.rigProfile,
@@ -637,6 +629,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     await reportProgress(80, 100, 'Saving');
     const saved = await saveVersion(api, asset, built.buffer, { saveMode, name: name || `${asset.name || 'Mesh'} (rigged)` });
     const savedId = saved?.id ?? saved?.asset?.id ?? asset.id;
+    extra?.onAnimationSaved?.({ sourceAssetId: asset.id, assetId: savedId });
     await api.apiJson('PUT', `/assets/${savedId}/rig-profile`, { body: { rigProfile: built.profile } });
     notifyMutation(projectId);
     const report = built.report;
@@ -679,12 +672,14 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       prefix: z.string().optional().describe('scheme "mixamo": name prefix (default "mixamorig:").'),
       ...SAVE
     }
-  }, guarded(async ({ projectId, assetId, scheme, map, prefix, saveMode, name }) => {
+  }, guarded(async ({ projectId, assetId, scheme, map, prefix, saveMode, name }, extra) => {
     const loaded = await loadRigged(api, projectId, assetId);
     const plan = scheme === 'map' ? (map || {}) : namingScheme(loaded.rig, loaded.description, scheme, prefix === undefined ? {} : { prefix });
     if (!Object.keys(plan).length) return textResult({ assetId: loaded.asset.id, renamed: 0, note: 'Every bone already has that name.' });
     const result = renameBones(loaded.buffer, plan);
-    const savedId = await saveRigEdit(api, notifyMutation, projectId, loaded, result.buffer, { saveMode, name, rename: new Map(result.renamed) });
+    const savedId = await saveRigEdit(api, notifyMutation, projectId, loaded, result.buffer, {
+      saveMode, name, rename: new Map(result.renamed), onSaved: extra?.onAnimationSaved
+    });
     return textResult({ sourceAssetId: loaded.asset.id, assetId: savedId, renamed: result.renamed.length, sample: result.renamed.slice(0, 12).map(([a, b]) => `${a} -> ${b}`) });
   }));
 
@@ -695,14 +690,15 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       + 'the vertices that lie beyond it, blended smoothly, so the bone moves something right away. Chain labels update on the next describe_rig. Saves a new version.',
     inputSchema: {
       ...LOCATE,
+      ...SAVE,
       parent: z.string().describe('Exact name of the parent bone (describe_rig with bones:true lists them).'),
       name: z.string().optional().describe('Name for the new bone (default <parent>_child).'),
+      versionName: z.string().optional().describe('Display name for the saved mesh version (defaults to the supplied bone name or mesh name).'),
       position: OFFSET.optional().describe('Offset from the parent joint: {forward, up, left} in model units.'),
       extend: z.number().optional().describe('Continue the parent bone direction by this fraction of its length (e.g. 0.6). Used when position is not given.'),
-      takeWeights: z.boolean().default(true).optional(),
-      ...SAVE
+      takeWeights: z.boolean().default(true).optional()
     }
-  }, guarded(async ({ projectId, assetId, parent, name: boneName, position, extend, takeWeights = true, saveMode, name }) => {
+  }, guarded(async ({ projectId, assetId, parent, name: boneName, versionName, position, extend, takeWeights = true, saveMode }) => {
     const loaded = await loadRigged(api, projectId, assetId);
     const { rig, description } = loaded;
     const pj = rig.jointByName.get(parent);
@@ -724,7 +720,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     }
     if (target.distanceTo(origin) < 1e-6) throw new Error('The new bone would sit on its parent joint - give a position or extend > 0.');
     const result = addBone(loaded.buffer, { parent, name: boneName, position: target, takeWeights });
-    const savedId = await saveRigEdit(api, notifyMutation, projectId, loaded, result.buffer, { saveMode, name });
+    const savedId = await saveRigEdit(api, notifyMutation, projectId, loaded, result.buffer, { saveMode, name: versionName ?? boneName });
     return textResult({
       sourceAssetId: loaded.asset.id, assetId: savedId, added: result.name, verticesTakenFromParent: result.moved,
       ...(takeWeights && !result.moved ? { note: 'No vertex of the parent lies beyond the new bone, so it moves nothing yet. Place it further out, or rebind_weights mode "rebuild".' } : {})
@@ -961,6 +957,6 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     if (!removed) throw new Error(`No clip named "${name}" in this mesh.`);
     const saved = await saveVersion(api, asset, out, { saveMode });
     notifyMutation(projectId);
-    return textResult({ sourceAssetId: asset.id, assetId: saved?.id ?? asset.id, removed: name, clips: listClips(out).map(c => c.name) });
+    return textResult({ sourceAssetId: asset.id, assetId: saved?.id ?? saved?.asset?.id ?? asset.id, removed: name, clips: listClips(out).map(c => c.name) });
   }));
 }

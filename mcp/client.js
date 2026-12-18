@@ -153,7 +153,14 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
     return Buffer.from(await res.arrayBuffer());
   }
 
-  return { base, apiJson, apiForm, apiFormSse, apiJsonSse, subscribeSse, assetUrl, fetchAssetBuffer };
+  async function fetchMotionBuffer(file) {
+    if (!/^[a-z0-9-]+\.glb$/i.test(file)) throw new Error('Invalid motion library file');
+    const res = await fetchImpl(`${base}/resources/animations/${file}`);
+    if (!res.ok) throw new Error(`Could not load the motion library file ${file} (HTTP ${res.status}).`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  return { base, apiJson, apiForm, apiFormSse, apiJsonSse, subscribeSse, assetUrl, fetchAssetBuffer, fetchMotionBuffer };
 }
 
 // ---------------------------------------------------------------------------
