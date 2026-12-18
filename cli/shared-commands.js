@@ -38,7 +38,7 @@ export function sharedCommands(register, idFields = []) {
       validate,
       async run(studio, input) {
         const execute = async (rawInput, context) => {
-          const operation = collectOperations(register, createCliApi(studio.origin))[name]
+          const operation = collectOperations(register, createCliApi(studio.origin, { writeTimeoutMs: options.writeTimeoutMs }))[name]
           return operation.operation(parseOperationInput(operation, takesConfirmation ? { ...rawInput, confirm: true } : rawInput), context)
         }
         return options.run ? options.run(studio, input, execute) : execute(input)

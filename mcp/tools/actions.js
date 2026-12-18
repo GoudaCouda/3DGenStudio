@@ -11,15 +11,16 @@ function buildMeshPollRequest(submit, base) {
   const provider = String(submit?.provider || '').toLowerCase();
   if (provider.includes('tencent')) {
     return {
+      provider: 'tencent',
       path: '/meshes/generate/tencent/result',
       body: { ...base, jobId: submit.jobId, modelVersion: submit.modelVersion }
     };
   }
   if (provider.includes('tripo')) {
-    return { path: '/meshes/generate/tripo/result', body: { ...base, taskId: submit.taskId } };
+    return { provider: 'tripo', path: '/meshes/generate/tripo/result', body: { ...base, taskId: submit.taskId } };
   }
   if (provider.includes('hitem')) {
-    return { path: '/meshes/generate/hitem/result', body: { ...base, taskId: submit.taskId, jobId: submit.jobId } };
+    return { provider: 'hitem', path: '/meshes/generate/hitem/result', body: { ...base, taskId: submit.taskId, jobId: submit.jobId } };
   }
   return null;
 }
@@ -82,16 +83,21 @@ const HITEM_MESH_OPTIONS = {
 // result, throws on provider error, or returns {status:'running'} on timeout.
 async function pollMeshResult(api, notifyMutation, {
   pollRequest, providerLabel, projectId, nodeId, selectedApi, tags, timeoutSeconds, pollIntervalSeconds, pollFirst = false
-}, reportProgress) {
+}, reportProgress, extra) {
   const deadline = Date.now() + timeoutSeconds * 1000;
   let lastStatus = null;
   let first = true;
   while (Date.now() < deadline) {
-    if (!(first && pollFirst)) await sleep(pollIntervalSeconds * 1000);
+    if (!(first && pollFirst)) {
+      const delay = pollIntervalSeconds * 1000;
+      if (Date.now() + delay >= deadline) break;
+      await sleep(delay);
+    }
     first = false;
     lastStatus = await api.apiJson('POST', pollRequest.path, { body: pollRequest.body });
 
     if (lastStatus?.status === 'completed') {
+      extra?.onActionSaved?.(lastStatus);
       await reportProgress(100, 100, 'Mesh generation completed');
       let nodeAttachment = null;
       if (nodeId && Array.isArray(lastStatus.assets) && lastStatus.assets.length > 0) {
@@ -111,6 +117,7 @@ async function pollMeshResult(api, notifyMutation, {
       return { ...lastStatus, ...(nodeAttachment ? { nodeAttachment } : {}), ...tagging };
     }
     if (lastStatus?.status === 'error') {
+      extra?.onProviderFailed?.();
       throw new Error(lastStatus.error || 'Mesh generation failed');
     }
     const percent = Number(lastStatus?.progressPercent ?? lastStatus?.progress);
@@ -162,6 +169,9 @@ async function runMeshGeneration(api, notifyMutation, args, extra) {
   // Custom APIs respond synchronously — the submit response IS the saved mesh.
   if (!pollRequest) return { ...submit, ...(await applyAssetTags(api, tags, [submit])) };
 
+  extra?.onMeshSubmitted?.(pollRequest, targetNodeId);
+  if (extra?.meshSubmitOnly) return { status: 'running' };
+
   await reportProgress(0, 100, `${submit.provider} job submitted (${submit.jobId || submit.taskId})`);
 
   const outcome = await pollMeshResult(api, notifyMutation, {
@@ -173,7 +183,7 @@ async function runMeshGeneration(api, notifyMutation, args, extra) {
     tags,
     timeoutSeconds,
     pollIntervalSeconds
-  }, reportProgress);
+  }, reportProgress, extra);
 
   if (outcome.status === 'running') {
     // Timed out with the job still on the provider. The mesh is NOT saved until a
@@ -212,11 +222,12 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional().describe('Existing kanban card to attach the result to'),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, nodeId, tags, ...body }) => {
+  }, toolHandler(async ({ projectId, nodeId, tags, ...body }, extra) => {
     // A graph node id may arrive as nodeId or (mistakenly) as cardId — route it
     // to the node and keep only a real kanban cardId in the request body.
     const { nodeId: targetNodeId, cardId: kanbanCardId } = await resolveNodeTarget(api, projectId, { nodeId, cardId: body.cardId });
     const result = await api.apiJson('POST', '/images/generate', { body: { projectId, ...body, cardId: kanbanCardId } });
+    extra?.onActionSaved?.(result);
     let nodeAttachment = null;
     if (targetNodeId) {
       nodeAttachment = await attachResultsToNode(api, {
@@ -244,9 +255,10 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional(),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, nodeId, tags, ...body }) => {
+  }, toolHandler(async ({ projectId, nodeId, tags, ...body }, extra) => {
     const { nodeId: targetNodeId, cardId: kanbanCardId } = await resolveNodeTarget(api, projectId, { nodeId, cardId: body.cardId });
     const result = await api.apiJson('POST', '/image-edits/api', { body: { projectId, ...body, cardId: kanbanCardId } });
+    extra?.onActionSaved?.(result);
     let nodeAttachment = null;
     const savedEdits = Array.isArray(result?.savedEdits) ? result.savedEdits : [];
     if (targetNodeId && savedEdits.length > 0) {
@@ -391,7 +403,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds,
       pollIntervalSeconds,
       pollFirst: true
-    }, reportProgress);
+    }, reportProgress, extra);
 
     if (outcome.status === 'running') {
       return {

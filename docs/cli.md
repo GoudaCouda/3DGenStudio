@@ -185,6 +185,21 @@ Use `--dry-run` for local validation without queueing. Saved workflow compatibil
 
 If the wait expires, the run returns `status:"running"` and a `promptId`. A lost queue response or progress stream can also carry a `promptId` in the error object on stderr. Query `workflows status` with `{"promptId":"<returned-id>"}` on the same Studio origin. Supply the original `tags` if they still need applying. A missing or expired server snapshot returns `unknown`. Check project assets and graph placement before requeueing. A status call can fetch results and apply tags but does not replay graph placement. The server's saved asset links and parent relationships can still be inspected. If generation completed but placement could not be confirmed, the run returns its assets with a warning.
 
+## Provider generation and editing
+
+Use `images generate` or `images edit` with a provider ID from `settings get`. For a source image or mesh, use its numeric asset ID (including the exact edit or version ID). Studio also accepts `asset:<id>` and `edit:<stored-file-path>` references. Use `nodeId` for graph placement on image actions and the built-in mesh providers. Use `cardId` in Kanban. Image edit tags apply to the saved edits.
+
+The built-in mesh providers have typed commands `mesh generate-tencent`, `mesh generate-tripo` and `mesh generate-hitem`. Inspect each command's `options` and defaults with `schema`. Tencent and Tripo take either a prompt or a source image. Hitem3D takes a source image. Use `mesh generate` for a configured custom mesh generation API or the legacy provider option object. Mesh editing, texturing and rigging APIs use `mesh edit`, `mesh texture` and `mesh rig-api` with the corresponding configured custom provider.
+
+```sh
+node cli/index.js schema mesh.generate-tripo
+printf '%s\n' '{"projectId":12,"name":"Stone well","imageSource":8,"submitOnly":true}' | node cli/index.js mesh generate-tripo --json - --dry-run
+```
+
+Provider runs can consume credits. Dry runs validate locally. Studio checks providers and credentials during execution. Use the [workflow commands](#comfyui-workflows) for locally configured ComfyUI operations.
+
+A built-in mesh generation that reaches its wait limit or uses `submitOnly:true` returns `status:"running"` and a `recovery` object. Pass that exact object to `mesh result --json -` on the same Studio origin. It includes the job IDs and any placement or tagging inputs needed to save the result. Failed result requests can also carry `recovery` on stderr. Poll sequentially. Studio saves the mesh when the result call sees completion, and repeating a completed result request can create duplicate assets. Check the project after an ambiguous response. If generation failed before any job ID was returned, inspect the card or provider dashboard for an accepted job before submitting again.
+
 ## Control output size
 
 ```sh
@@ -206,7 +221,7 @@ Discovery checks targets in the following order.
    - The platform app data directory for Studio (`%APPDATA%/3DGenStudio` on Windows, `~/Library/Application Support/3DGenStudio` on macOS or `$XDG_CONFIG_HOME/3DGenStudio` on Linux, with `~/.config` as the Linux default).
 5. `http://127.0.0.1:3001`.
 
-The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout and shared mutation requests have a sixty-second timeout. The CLI supports local unauthenticated Studio instances.
+The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per HTTP request for provider actions. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
 
 ## Errors and exit status
 

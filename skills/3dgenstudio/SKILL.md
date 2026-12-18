@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, saved ComfyUI workflows, workflow job recovery or Studio settings.
+description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, saved ComfyUI workflows, AI image or mesh generation, job recovery, or Studio settings.
 ---
 
 # Studio projects and assets
@@ -33,3 +33,6 @@ For wiring graph nodes, moving Kanban cards or targeting generation results, see
 
 For saved ComfyUI runs, input bindings or recovery by prompt ID, read the
 [workflow reference](references/workflows.md).
+
+For external image or mesh providers and recovery by provider job ID, read the
+[generation reference](references/generation.md).

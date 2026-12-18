@@ -9,6 +9,8 @@ const messages = {
   ABORTED: 'The Studio request was cancelled',
   WORKFLOW_FAILED: 'Studio reported that the workflow failed',
   WORKFLOW_UNKNOWN: 'The workflow outcome is unknown. Check its prompt ID before retrying',
+  PROVIDER_FAILED: 'The provider reported that the mesh job failed',
+  PROVIDER_RESULT_UNKNOWN: 'Studio could not confirm the mesh result. Check project assets before polling again',
 }
 
 export class StudioError extends Error {

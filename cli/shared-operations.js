@@ -55,7 +55,7 @@ function validateAssetPath(filePath) {
 
 // Buffer ordinary bodies within their deadline. Progress streams are consumed
 // by the existing subscriber, which closes them when the operation finishes.
-export function createCliApi(origin) {
+export function createCliApi(origin, { writeTimeoutMs = 60000 } = {}) {
   const selectedOrigin = new URL(origin).origin
   return createApiClient(selectedOrigin, {
     validateAssetPath,
@@ -80,7 +80,7 @@ export function createCliApi(origin) {
         timedOut = true
         controller.abort()
       }
-      let timeout = setTimeout(expire, method === 'GET' || method === 'HEAD' ? 5000 : 60000)
+      let timeout = setTimeout(expire, method === 'GET' || method === 'HEAD' ? 5000 : writeTimeoutMs)
       try {
         const response = await globalThis.fetch(url, { ...init, signal: controller.signal, redirect: 'manual' })
         if (!response.ok) {
