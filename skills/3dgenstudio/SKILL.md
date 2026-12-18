@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, saved ComfyUI workflows, AI generation, job recovery, local mesh processing, or Studio settings.
+description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, batch recipes, saved ComfyUI workflows, AI generation, job recovery, local mesh processing, or Studio settings.
 ---
 
 # Studio projects and assets
@@ -39,3 +39,6 @@ For external image or mesh providers and recovery by provider job ID, read the
 
 For inspecting, finishing, rigging or exporting a local mesh, read the
 [mesh-processing reference](references/mesh-processing.md).
+
+For group and stage recipes or batch resume and restart, read the
+[batch reference](references/batch.md).

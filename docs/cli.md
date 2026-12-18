@@ -217,6 +217,21 @@ Mesh exports write to the CLI machine and protect existing files. A multi-file e
 
 Optimization, LODs, pivot moves and rig transfer run in Studio’s backend. The Python mesh-tools service handles inspection, UVs, retopology, repair, bake, collision and FBX conversion. Auto-rigging uses the separate rigging service. See the [mesh-processing reference](../skills/3dgenstudio/references/mesh-processing.md) for operation order and result checks.
 
+## Batch projects
+
+Use `batch get` to inspect a Batch project’s recipe and saved results. Set `includeResults:false` to read only the recipe. Variables declare what can vary, groups supply row values, and stages run one action per row. Stage sources are `manual`, `variable:<name>`, or `stage:<position>`. Use saved workflows that output an image or mesh, or Studio’s built-in batch mesh actions. The schema lists the supported actions.
+
+`batch update` replaces each supplied recipe section and keeps omitted sections. Within an existing compatible stage, inputs and bindings are merged. Use `batch add-groups`, `batch update-group`, and `batch remove-groups` to edit rows without resending the other rows. A row update merges values. A null or empty string clears the value so the stage’s manual fallback applies. Use asset IDs for image or mesh variables. Studio links those assets to the project.
+
+```sh
+node cli/index.js schema batch.run
+printf '%s\n' '{"projectId":12,"groups":[2],"stages":[3],"mode":"restart"}' | node cli/index.js batch run --json - --dry-run
+```
+
+`batch run` defaults to `continue`, reusing completed cells as inputs to downstream stages. A restart requires `--confirm`. Supply group and stage names or 1-based positions to limit a restart. A filtered restart keeps the existing grid and regenerates the selected cells. A full restart starts a new grid and retains older project assets. Check downstream dependencies if changed outputs should be propagated.
+
+Use one runner per project at a time. The CLI checks for an active Batch page run and in-flight batch cards before starting or editing. These checks do not reserve the project across simultaneous clients. `maxSeconds` limits when the CLI starts additional cells. A built-in action in flight can finish beyond that budget. For a timed-out or uncertain ComfyUI cell, check the returned `promptId` with `workflows status`, then inspect the saved results before resuming. When the cell has no linked result, the CLI can recover a saved output with that cell’s metadata and attempt to link it on continue. A missing progress snapshot is inconclusive.
+
 ## Control output size
 
 ```sh

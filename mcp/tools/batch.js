@@ -61,6 +61,7 @@ import {
   isVariableCompatibleWithValueType,
   normalizeBatchConfig,
   normalizeExecutionOrder,
+  parseBatchCardKey,
   resolveStageInputs,
   summarizeRunProgress,
   toBatchBoolean,
@@ -68,19 +69,35 @@ import {
   variableValueKind
 } from '../../batch/document.js';
 
+export class BatchInputError extends Error {}
+
+export class BatchBusyError extends Error {
+  constructor(message, promptId) {
+    super(message);
+    this.promptId = promptId;
+  }
+}
+
+// The CLI needs authoritative reads before deciding what work to repeat.
+function batchRead(promise, fallback, strict) {
+  return strict ? promise : promise.catch(() => fallback);
+}
+
 // --- loading ---------------------------------------------------------------
 
 // The batch document, refused for a project that is not a Batch one. A Graph or
 // Kanban project has no Batch page, so a config written to it would be stored,
 // never shown and never runnable — an error the caller can act on beats a
 // silent write into a project nobody will open.
-async function loadBatch(api, projectId) {
+async function loadBatch(api, projectId, strict) {
   const project = await api.apiJson('GET', `/projects/${projectId}`);
+  if (strict && Number(project?.id) !== projectId) throw new TypeError('Invalid batch project');
   const preset = String(project?.preset || '');
   if (preset && preset.toLowerCase() !== 'batch') {
-    throw new Error(`Project ${projectId} ("${project?.name || ''}") is a ${preset} project. The batch tools only work on Batch projects — create one with create_project preset "batch".`);
+    throw new BatchInputError(`Project ${projectId} ("${project?.name || ''}") is a ${preset} project. The batch tools only work on Batch projects — create one with create_project preset "batch".`);
   }
   const stored = await api.apiJson('GET', `/projects/${projectId}/batch-config`);
+  if (strict && (!stored || !Object.hasOwn(stored, 'state'))) throw new TypeError('Invalid batch recipe');
   return { project, config: normalizeBatchConfig(stored?.state) };
 }
 
@@ -88,8 +105,9 @@ async function loadBatch(api, projectId) {
 // library filtered to what produces an image or a mesh. Anything else is left
 // out of the map, which is what makes a stage pointing at it report "no
 // workflow selected" here as well as on the page.
-async function loadStageWorkflows(api) {
-  const library = await api.apiJson('GET', '/library/comfy-workflows').catch(() => []);
+async function loadStageWorkflows(api, strict) {
+  const library = await batchRead(api.apiJson('GET', '/library/comfy-workflows'), [], strict);
+  if (strict && !Array.isArray(library)) throw new TypeError('Invalid workflow library');
   const byId = {};
   for (const workflow of Array.isArray(library) ? library : []) {
     if (isBatchStageWorkflow(workflow)) byId[String(workflow.id)] = workflow;
@@ -179,14 +197,33 @@ function configView(config, workflowsById) {
   };
 }
 
-// The last run's grid, rebuilt from the project's cards exactly as reopening
-// the Batch page rebuilds it.
-async function loadResults(api, projectId, config) {
-  const assets = await api.apiJson('GET', '/assets', { query: { projectId, includeChildren: 'true' } })
-    .catch(() => []);
+// A workflow can save an edit or version after the caller stops waiting,
+// before anyone links the output to its cell. Its metadata identifies the cell.
+function recoverUnlinkedResults(assets) {
+  const linked = new Set(assets.map(asset => asset.cardKey).filter(Boolean));
+  const unlinked = assets.filter(asset => !asset.cardKey && asset.metadata?.source === 'COMFYUI' &&
+    asset.metadata.promptId && parseBatchCardKey(asset.metadata.cardId))
+    .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || a.id - b.id);
+  const recovered = new Map();
+  for (const asset of unlinked) {
+    const cardKey = asset.metadata.cardId;
+    if (linked.has(cardKey)) continue;
+    // Keep the first output of the newest prompt for this cell.
+    if (recovered.get(cardKey)?.metadata.promptId !== asset.metadata.promptId) {
+      recovered.set(cardKey, { ...asset, cardKey });
+    }
+  }
+  return recovered;
+}
+
+// Rebuild the last grid from the project's saved results.
+async function loadResults(api, projectId, config, strict) {
+  const assets = await batchRead(api.apiJson('GET', '/assets', { query: { projectId, includeChildren: 'true' } }), [], strict);
+  if (strict && !Array.isArray(assets)) throw new TypeError('Invalid batch results');
   const list = Array.isArray(assets) ? assets : [];
   const byId = new Map(list.map(asset => [Number(asset?.id), asset]));
-  const cells = deriveCellsFromAssets(list, config);
+  const recovered = strict ? recoverUnlinkedResults(list) : new Map();
+  const cells = deriveCellsFromAssets([...list, ...recovered.values()], config);
 
   const results = [];
   config.groups.forEach((group, groupIndex) => {
@@ -201,12 +238,24 @@ async function loadResults(api, projectId, config) {
         assetId: cell.assetId ?? null,
         assetType: cell.assetType || asset?.type || null,
         name: asset?.name || null,
+        ...(recovered.has(cell.cardKey) ? { linkPending: true } : {}),
         ...(asset ? { url: withAssetUrls(api, asset).url || null } : {})
       });
     });
   });
 
-  return { cells, results, progress: summarizeRunProgress(cells, config) };
+  return { cells, results, recovered, progress: summarizeRunProgress(cells, config) };
+}
+
+async function linkResultToCell(api, projectId, cardKey, assetId) {
+  try {
+    await api.apiJson('PUT', `/projects/${projectId}/batch-cards/${encodeURIComponent(cardKey)}/asset`, {
+      body: { assetId }
+    });
+    return null;
+  } catch (err) {
+    return `The result was generated but not linked to its cell: ${err?.message || err}`;
+  }
 }
 
 // --- writing (what an agent sends -> document) ------------------------------
@@ -223,17 +272,22 @@ function findByLabel(items, label, labelFor) {
 function applyVariables(config, incoming) {
   const previous = config.variables;
   const seen = new Set();
+  const reused = new Set();
   const nextVariables = [];
 
   for (const entry of incoming) {
     const name = String(entry?.name || '').trim();
-    if (!name) throw new Error('Every variable needs a name — it is what groups and stage bindings refer to.');
+    if (!name) throw new BatchInputError('Every variable needs a name — it is what groups and stage bindings refer to.');
     const key = name.toLowerCase();
-    if (seen.has(key)) throw new Error(`Two variables are named "${name}". Names must be unique — they are how a group value and a binding find their variable.`);
+    if (seen.has(key)) throw new BatchInputError(`Two variables are named "${name}". Names must be unique — they are how a group value and a binding find their variable.`);
     seen.add(key);
 
     const lookupName = entry.renameFrom ? String(entry.renameFrom) : name;
     const { item: existing } = findByLabel(previous, lookupName, getVariableLabel);
+    if (existing && reused.has(existing.id)) {
+      throw new BatchInputError(`More than one variable refers to "${lookupName}". Rename each existing variable only once.`);
+    }
+    if (existing) reused.add(existing.id);
     const type = BATCH_VARIABLE_TYPES.includes(entry?.type) ? entry.type : 'string';
 
     nextVariables.push(existing
@@ -284,7 +338,7 @@ function parseBinding(text, { parameter, valueType, variables, stageCount, stage
 
   if (!raw || raw.toLowerCase() === BINDING_MANUAL) {
     if (isFileWorkflowValueType(valueType)) {
-      throw new Error(`"${label}" is ${valueType === 'image' ? 'an' : 'a'} ${valueType} input and cannot take a manual value. Bind it to an earlier stage ("stage:1") or to ${valueType === 'image' ? 'an' : 'a'} ${valueType} variable ("variable:<name>").`);
+      throw new BatchInputError(`"${label}" is ${valueType === 'image' ? 'an' : 'a'} ${valueType} input and cannot take a manual value. Bind it to an earlier stage ("stage:1") or to ${valueType === 'image' ? 'an' : 'a'} ${valueType} variable ("variable:<name>").`);
     }
     return { source: BINDING_MANUAL };
   }
@@ -296,10 +350,10 @@ function parseBinding(text, { parameter, valueType, variables, stageCount, stage
   if (kind === BINDING_VARIABLE) {
     const { index, item } = findByLabel(variables, reference, getVariableLabel);
     if (index === -1) {
-      throw new Error(`"${label}": no variable named "${reference}". Declared variables: ${variables.map((variable, position) => getVariableLabel(variable, position)).join(', ') || '(none)'}.`);
+      throw new BatchInputError(`"${label}": no variable named "${reference}". Declared variables: ${variables.map((variable, position) => getVariableLabel(variable, position)).join(', ') || '(none)'}.`);
     }
     if (!isVariableCompatibleWithValueType(item, valueType)) {
-      throw new Error(`"${label}" is a ${valueType} input and cannot be fed by "${getVariableLabel(item, index)}", which is a ${item.type} variable.`);
+      throw new BatchInputError(`"${label}" is a ${valueType} input and cannot be fed by "${getVariableLabel(item, index)}", which is a ${item.type} variable.`);
     }
     return { source: BINDING_VARIABLE, variableId: item.id };
   }
@@ -307,15 +361,15 @@ function parseBinding(text, { parameter, valueType, variables, stageCount, stage
   if (kind === BINDING_STAGE) {
     const position = Number(reference);
     if (!Number.isInteger(position) || position < 1 || position > stageCount) {
-      throw new Error(`"${label}": "stage:${reference}" is not a stage position. Use a 1-based position between 1 and ${stageCount}.`);
+      throw new BatchInputError(`"${label}": "stage:${reference}" is not a stage position. Use a 1-based position between 1 and ${stageCount}.`);
     }
     if (position >= stagePosition) {
-      throw new Error(`"${label}": stage ${stagePosition} cannot read the output of stage ${position}. A stage may only consume an EARLIER stage's output.`);
+      throw new BatchInputError(`"${label}": stage ${stagePosition} cannot read the output of stage ${position}. A stage may only consume an EARLIER stage's output.`);
     }
     return { source: BINDING_STAGE, position };
   }
 
-  throw new Error(`"${label}": "${raw}" is not a source. Use "manual", "variable:<name>" or "stage:<n>".`);
+  throw new BatchInputError(`"${label}": "${raw}" is not a source. Use "manual", "variable:<name>" or "stage:<n>".`);
 }
 
 // Replace the stage chain. A stage keeps its id (and therefore its results)
@@ -332,7 +386,7 @@ function applyStages(config, incoming, workflowsById) {
     const workflowId = isBuiltIn ? '' : Number(entry?.workflowId);
     const workflow = getStageWorkflow({ action, workflowId }, workflowsById);
     if (!workflow) {
-      throw new Error(entry?.workflowId === undefined
+      throw new BatchInputError(entry?.workflowId === undefined
         ? `Stage ${index + 1}: a "comfyui" stage needs a workflowId (call list_workflows), or set action to one of ${BATCH_ACTIONS.filter(item => item !== BATCH_ACTION_COMFYUI).join(', ')}.`
         : `Stage ${index + 1}: workflow ${entry?.workflowId} is not available as a batch stage. A stage workflow must be in the library AND produce an image or a mesh — call list_workflows to find one.`);
     }
@@ -381,11 +435,11 @@ function applyStages(config, incoming, workflowsById) {
       const { id } = resolveParameterId(key);
       const parameter = id ? byId.get(id) : null;
       if (!parameter) {
-        throw new Error(`Stage ${index + 1}: "${key}" is not a parameter of "${workflow.name}". Its parameters: ${parameterIds()}.`);
+        throw new BatchInputError(`Stage ${index + 1}: "${key}" is not a parameter of "${workflow.name}". Its parameters: ${parameterIds()}.`);
       }
       const valueType = getWorkflowParameterValueType(parameter);
       if (isFileWorkflowValueType(valueType)) {
-        throw new Error(`Stage ${index + 1}: "${key}" is ${valueType === 'image' ? 'an' : 'a'} ${valueType} input, so it takes a binding, not a value. Put "${id}": "stage:1" (or "variable:<name>") in bindings instead.`);
+        throw new BatchInputError(`Stage ${index + 1}: "${key}" is ${valueType === 'image' ? 'an' : 'a'} ${valueType} input, so it takes a binding, not a value. Put "${id}": "stage:1" (or "variable:<name>") in bindings instead.`);
       }
       stage.inputs[id] = valueType === 'boolean' ? toBatchBoolean(value) : value;
     }
@@ -394,7 +448,7 @@ function applyStages(config, incoming, workflowsById) {
       const { id } = resolveParameterId(key);
       const parameter = id ? byId.get(id) : null;
       if (!parameter) {
-        throw new Error(`Stage ${index + 1}: "${key}" is not a parameter of "${workflow.name}". Its parameters: ${parameterIds()}.`);
+        throw new BatchInputError(`Stage ${index + 1}: "${key}" is not a parameter of "${workflow.name}". Its parameters: ${parameterIds()}.`);
       }
       const binding = parseBinding(source, {
         parameter,
@@ -441,14 +495,14 @@ async function resolveGroupValue(api, projectId, variable, value) {
       ? value.assetId
       : String(value).replace(/^asset:/, '')
   );
-  if (!Number.isFinite(assetId) || assetId <= 0) {
-    throw new Error(`"${variable.name}" is ${variable.type === 'image' ? 'an' : 'a'} ${variable.type} variable, so its value is an asset id (a number, or "asset:<id>"), not ${JSON.stringify(value)}. Find one with list_assets or find_assets_by_tags.`);
+  if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+    throw new BatchInputError(`"${variable.name}" is ${variable.type === 'image' ? 'an' : 'a'} ${variable.type} variable, so its value is an asset id (a number, or "asset:<id>"), not ${JSON.stringify(value)}. Find one with list_assets or find_assets_by_tags.`);
   }
 
   const asset = await api.apiJson('POST', `/projects/${projectId}/assets`, { body: { assetId } });
   const assetType = String(asset?.type || '').toLowerCase();
   if (assetType && assetType !== variable.type) {
-    throw new Error(`Asset ${assetId} is ${assetType === 'image' ? 'an' : 'a'} ${assetType}, but "${variable.name}" is ${variable.type === 'image' ? 'an' : 'a'} ${variable.type} variable.`);
+    throw new BatchInputError(`Asset ${assetId} is ${assetType === 'image' ? 'an' : 'a'} ${assetType}, but "${variable.name}" is ${variable.type === 'image' ? 'an' : 'a'} ${variable.type} variable.`);
   }
 
   return createBatchAssetValue({
@@ -472,7 +526,7 @@ async function writeGroupValues(api, projectId, config, values, target, where) {
   for (const [key, value] of Object.entries(values || {})) {
     const { index: variableIndex, item: variable } = findByLabel(config.variables, key, getVariableLabel);
     if (variableIndex === -1) {
-      throw new Error(`${where}: no variable named "${key}". Declared variables: ${config.variables.map((item, position) => getVariableLabel(item, position)).join(', ') || '(none)'}.`);
+      throw new BatchInputError(`${where}: no variable named "${key}". Declared variables: ${config.variables.map((item, position) => getVariableLabel(item, position)).join(', ') || '(none)'}.`);
     }
     if (value === undefined || value === null || String(value).trim() === '') {
       delete target[variable.id];
@@ -552,14 +606,22 @@ function findGroup(groups, reference) {
     const { index } = findByLabel(groups, text, getGroupLabel);
     if (index !== -1) return index;
   }
-  throw new Error(`No group "${text}". This batch's groups: ${groups.map((group, index) => `${index + 1}. ${getGroupLabel(group, index)}`).join(', ') || '(none)'}.`);
+  throw new BatchInputError(`No group "${text}". This batch's groups: ${groups.map((group, index) => `${index + 1}. ${getGroupLabel(group, index)}`).join(', ') || '(none)'}.`);
 }
 
 // The page locks the recipe while its run is in flight; so do the row tools.
-async function assertNotRunning(api, projectId) {
-  const backendRun = await api.apiJson('GET', `/comfyui/batch-runs/${projectId}`).catch(() => null);
+async function assertNotRunning(api, projectId, strict) {
+  const backendRun = await batchRead(api.apiJson('GET', `/comfyui/batch-runs/${projectId}`), null, strict);
   if (['running', 'cancelling'].includes(backendRun?.run?.status)) {
-    throw new Error('This batch is running. Wait for it to finish, or stop it from the Batch page, before editing its groups.');
+    throw new BatchBusyError('This batch is running. Wait for it to finish, or stop it from the Batch page.');
+  }
+  if (strict) {
+    if (!backendRun || !Object.hasOwn(backendRun, 'run')) throw new TypeError('Invalid batch status');
+    const cards = await api.apiJson('GET', '/cards', { query: { projectId } });
+    if (!Array.isArray(cards)) throw new TypeError('Invalid batch cards');
+    const active = cards.find(card => parseBatchCardKey(card.id) &&
+      ['processing', 'queued', 'running', 'cancelling'].includes(card.processing?.status || card.status));
+    if (active) throw new BatchBusyError('A batch cell is still processing. Check its status before continuing.', active.processing?.promptId);
   }
 }
 
@@ -579,7 +641,7 @@ function buildSelector(items, requested, labelFor, what) {
     }
     const { item } = findByLabel(items, text, labelFor);
     if (!item) {
-      throw new Error(`No ${what} called "${text}". This batch's ${what}s: ${items.map((entry, index) => `${index + 1}. ${labelFor(entry, index)}`).join(', ') || '(none)'}.`);
+      throw new BatchInputError(`No ${what} called "${text}". This batch's ${what}s: ${items.map((entry, index) => `${index + 1}. ${labelFor(entry, index)}`).join(', ') || '(none)'}.`);
     }
     selected.add(item.id);
   }
@@ -595,16 +657,17 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       includeResults: z.boolean().default(true).describe('Include the last run\'s grid (one row per produced cell, with its asset). Set false for the recipe alone.')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(async ({ projectId, includeResults = true }) => {
+  }, toolHandler(async ({ projectId, includeResults = true }, extra) => {
+    const strict = extra?.strictBatchReads;
     const [{ project, config }, workflowsById] = await Promise.all([
-      loadBatch(api, projectId),
-      loadStageWorkflows(api)
+      loadBatch(api, projectId, strict),
+      loadStageWorkflows(api, strict)
     ]);
 
     const view = { projectId, projectName: project?.name || '', ...configView(config, workflowsById) };
     if (!includeResults) return view;
 
-    const { results, progress } = await loadResults(api, projectId, config);
+    const { results, progress } = await loadResults(api, projectId, config, strict);
     return { ...view, progress, results };
   }));
 
@@ -631,14 +694,16 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       })).optional().describe('Replaces the stage chain, in execution order'),
       executionOrder: z.enum(BATCH_EXECUTION_ORDERS).optional().describe('"group" walks one group through every stage before the next group; "stage" runs one stage across all groups first, which keeps ComfyUI from reloading a model at every stage boundary. Same results either way.')
     }
-  }, toolHandler(async ({ projectId, variables, groups, stages, executionOrder }) => {
+  }, toolHandler(async ({ projectId, variables, groups, stages, executionOrder }, extra) => {
     if (variables === undefined && groups === undefined && stages === undefined && executionOrder === undefined) {
-      throw new Error('Nothing to update: pass variables, groups, stages or executionOrder.');
+      throw new BatchInputError('Nothing to update: pass variables, groups, stages or executionOrder.');
     }
 
+    const strict = extra?.strictBatchReads;
+    if (strict) await assertNotRunning(api, projectId, strict);
     const [{ config }, workflowsById] = await Promise.all([
-      loadBatch(api, projectId),
-      loadStageWorkflows(api)
+      loadBatch(api, projectId, strict),
+      loadStageWorkflows(api, strict)
     ]);
 
     // Variables first: groups and stages both refer to them, so the new set has
@@ -664,11 +729,12 @@ export function registerBatchTools(server, { api, notifyMutation }) {
 
   const groupValuesInput = z.record(z.string(), z.any()).default({}).describe('Variable NAME -> value. Scalar for string/number, true/false for boolean, an asset id (number or "asset:<id>") for image/mesh.');
 
-  async function writeGroups(projectId, mutate) {
-    await assertNotRunning(api, projectId);
+  async function writeGroups(projectId, caller, mutate) {
+    const strict = caller?.strictBatchReads;
+    await assertNotRunning(api, projectId, strict);
     const [{ config }, workflowsById] = await Promise.all([
-      loadBatch(api, projectId),
-      loadStageWorkflows(api)
+      loadBatch(api, projectId, strict),
+      loadStageWorkflows(api, strict)
     ]);
     const { next, ...extra } = await mutate(config);
     await saveBatch(api, projectId, next);
@@ -688,7 +754,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       })).min(1),
       position: z.number().int().min(1).optional().describe('1-based row to insert before (default: append at the end)')
     }
-  }, toolHandler(({ projectId, groups: incoming, position }) => writeGroups(projectId, async config => {
+  }, toolHandler(({ projectId, groups: incoming, position }, extra) => writeGroups(projectId, extra, async config => {
     const created = [];
     for (const [offset, entry] of incoming.entries()) {
       const group = createGroup(entry?.name !== undefined ? String(entry.name) : '');
@@ -713,11 +779,11 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       name: z.string().optional().describe('New row label'),
       values: z.record(z.string(), z.any()).optional().describe('Variable NAME -> new value, merged into the row; null or "" clears it')
     }
-  }, toolHandler(({ projectId, group: reference, name, values }) => {
+  }, toolHandler(({ projectId, group: reference, name, values }, extra) => {
     if (name === undefined && values === undefined) {
-      throw new Error('Nothing to update: pass name and/or values.');
+      throw new BatchInputError('Nothing to update: pass name and/or values.');
     }
-    return writeGroups(projectId, async config => {
+    return writeGroups(projectId, extra, async config => {
       const index = findGroup(config.groups, reference);
       const current = config.groups[index];
       const group = {
@@ -737,7 +803,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       projectId: z.number().int(),
       groups: z.array(z.union([z.number().int(), z.string()])).min(1).describe('Rows to remove, by 1-based position or name (positions refer to the batch as it is before the removal)')
     }
-  }, toolHandler(({ projectId, groups: references }) => writeGroups(projectId, async config => {
+  }, toolHandler(({ projectId, groups: references }, extra) => writeGroups(projectId, extra, async config => {
     const indexes = new Set(references.map(reference => findGroup(config.groups, reference)));
     return {
       next: { ...config, groups: config.groups.filter((_, index) => !indexes.has(index)) },
@@ -767,25 +833,22 @@ export function registerBatchTools(server, { api, notifyMutation }) {
 
     // The Batch page runs its batches in the backend (batch/runner.js). Two
     // loops on one grid would queue every outstanding cell twice.
-    const backendRun = await api.apiJson('GET', `/comfyui/batch-runs/${projectId}`).catch(() => null);
-    if (['running', 'cancelling'].includes(backendRun?.run?.status)) {
-      throw new Error(`This batch is already running (started from the Batch page). Wait for it to finish, or stop it there, before calling run_batch.`);
-    }
+    const strict = extra?.strictBatchReads;
+    await assertNotRunning(api, projectId, strict);
 
     const [{ project, config: stored }, workflowsById] = await Promise.all([
-      loadBatch(api, projectId),
-      loadStageWorkflows(api)
+      loadBatch(api, projectId, strict),
+      loadStageWorkflows(api, strict)
     ]);
 
     const config = executionOrder !== undefined
       ? { ...stored, executionOrder: normalizeExecutionOrder(executionOrder) }
       : stored;
-    if (executionOrder !== undefined) await saveBatch(api, projectId, config);
 
     const { variables, groups, stages } = config;
     const problems = validateBatch({ config, workflowsById });
     if (problems.length > 0) {
-      throw new Error([
+      throw new BatchInputError([
         `This batch cannot run yet — ${problems.length} problem(s):`,
         ...problems.slice(0, 20).map(problem => `  - ${problem.message}`),
         ...(problems.length > 20 ? [`  … and ${problems.length - 20} more (get_batch lists them all)`] : []),
@@ -800,7 +863,8 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     // A filtered restart re-runs inside the SAME run, so the cells it does not
     // touch keep showing their results; an unfiltered restart starts a new run
     // and abandons the old grid, which is what the page's Restart does.
-    const { cells: priorCells } = await loadResults(api, projectId, config);
+    const { cells: priorCells, recovered } = await loadResults(api, projectId, config, strict);
+    if (executionOrder !== undefined) await saveBatch(api, projectId, config);
     const reuseRun = mode === 'continue' || filtered;
     const runId = (reuseRun && getRunIdFromCells(priorCells)) || randomUUID().slice(0, 18);
     const previous = reuseRun ? priorCells : {};
@@ -829,7 +893,10 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       // this group can chain onto it without regenerating it.
       if (priorDone && (mode === 'continue' || !selected)) {
         stageOutputs[stage.id] = { id: prior.assetId, type: prior.assetType || null };
-        cells.push({ ...label, status: 'kept', assetId: prior.assetId });
+        const warning = selected && recovered.has(prior.cardKey)
+          ? await linkResultToCell(api, projectId, prior.cardKey, prior.assetId)
+          : null;
+        cells.push({ ...label, status: 'kept', assetId: prior.assetId, ...(warning ? { warning } : {}) });
         continue;
       }
       if (!selected) {
@@ -874,7 +941,11 @@ export function registerBatchTools(server, { api, notifyMutation }) {
         steps.length,
         `${label.group} · ${label.stage} — ${detail || 'running'}`
       );
+      const cellWait = strict
+        ? Math.min(timeoutSeconds, Math.max(0.001, maxSeconds - (Date.now() - startedAt) / 1000))
+        : timeoutSeconds;
 
+      let submitting = false;
       try {
         let produced;
         let warnings = [];
@@ -905,13 +976,14 @@ export function registerBatchTools(server, { api, notifyMutation }) {
             // its reference image rather than under the mesh.
             autoParentFromInputs: false,
             inputs,
-            timeoutSeconds,
+            timeoutSeconds: cellWait,
+            onSubmitting: () => { submitting = true; },
             onProgress: payload => reportCellProgress(Number(payload?.progressPercent), payload?.detail)
           });
 
           if (outcome.status === 'running') {
             stopped = 'timeout';
-            cells.push({ ...label, status: 'running', promptId, error: `Still running after ${timeoutSeconds}s` });
+            cells.push({ ...label, status: 'running', promptId, error: `Still running after ${Math.ceil(cellWait)}s` });
             continue;
           }
           produced = outcome.assets.filter(Boolean);
@@ -929,18 +1001,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
         // An edit / version is saved without a Cards_Assets row, so the result
         // card is pointed at it explicitly. Harmless for a root asset, which the
         // server has already linked.
-        let linkWarning = null;
-        if (primary?.id) {
-          try {
-            await api.apiJson('PUT', `/projects/${projectId}/batch-cards/${encodeURIComponent(cardKey)}/asset`, {
-              body: { assetId: primary.id }
-            });
-          } catch (linkErr) {
-            // The asset exists either way; only its place in the grid is at
-            // stake, so this never fails the cell.
-            linkWarning = `The result was generated but not linked to its cell: ${linkErr?.message || linkErr}`;
-          }
-        }
+        const linkWarning = primary?.id ? await linkResultToCell(api, projectId, cardKey, primary.id) : null;
 
         cells.push({
           ...label,
@@ -954,7 +1015,13 @@ export function registerBatchTools(server, { api, notifyMutation }) {
             : {})
         });
       } catch (err) {
-        cells.push({ ...label, status: 'error', error: err?.message || (isBuiltInBatchAction(action) ? 'The action failed' : 'Workflow failed') });
+        if (strict && submitting && !err?.cancelled && err?.workflowStatus !== 'failed' &&
+            !(err?.status >= 400 && err.status < 500 && err.status !== 408)) {
+          stopped = 'uncertain';
+          cells.push({ ...label, status: 'unknown', promptId, error: 'Studio did not confirm the workflow outcome.' });
+        } else {
+          cells.push({ ...label, status: 'error', error: err?.message || (isBuiltInBatchAction(action) ? 'The action failed' : 'Workflow failed') });
+        }
       }
     }
 
@@ -965,11 +1032,16 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     const failed = cells.filter(cell => cell.status === 'error').length;
 
     const notes = [];
+    const continueCommand = strict ? 'batch run' : 'run_batch';
     if (stopped === 'budget') {
-      notes.push(`Stopped after ${maxSeconds}s to stay inside the call budget. Nothing was lost — call run_batch again (mode "continue") to carry on with the ${outstanding} cell(s) left.`);
+      notes.push(`Stopped starting new cells after the ${maxSeconds}s budget. Call ${continueCommand} with mode "continue" to resume.`);
     }
     if (stopped === 'timeout') {
-      notes.push(`A cell was still running after ${timeoutSeconds}s, so the rest of the grid was left alone — that generation continues in ComfyUI (get_run_status with its promptId). Call run_batch again (mode "continue") once it lands: a cell that finished is kept, one that did not is re-run.`);
+      const statusCommand = strict ? 'workflows status' : 'get_run_status';
+      notes.push(`A cell continues in ComfyUI after the wait limit. Check its promptId with ${statusCommand} and continue once it finishes.`);
+    }
+    if (stopped === 'uncertain') {
+      notes.push('Check the prompt ID and project results before continuing the batch.');
     }
     if (failed > 0) {
       notes.push(`${failed} cell(s) failed. Their errors are in the cells list; a later stage of the same group reports the missing input rather than running on nothing.`);
@@ -980,6 +1052,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       projectName: project?.name || '',
       runId,
       status: stopped ? 'partial' : 'completed',
+      ...(strict && stopped ? { stopped } : {}),
       executionOrder: config.executionOrder,
       generated: ran,
       done,

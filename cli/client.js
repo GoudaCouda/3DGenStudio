@@ -14,6 +14,7 @@ const messages = {
   LOCAL_TOOL_FAILED: 'Studio reported that the local tool failed',
   FILE_EXISTS: 'The output file already exists',
   FILE_WRITE_FAILED: 'The CLI could not write the output file',
+  BATCH_BUSY: 'The batch has active work. Check its status before editing or running it',
 }
 
 export class StudioError extends Error {
