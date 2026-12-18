@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { z } from 'zod'
+import { createApiClient, getToolOperation, toolHandler } from '../../mcp/client.js'
+import { registerProjectTools } from '../../mcp/tools/projects.js'
+import { collectOperations, createCliApi, operationSchema, parseOperationInput } from '../shared-operations.js'
+import { fixture, json } from './fixture.mjs'
+
+test('toolHandler retains its MCP envelopes and exposes the raw implementation', async () => {
+  const raw = async (args, extra) => {
+    if (args.fail) throw new Error('fixture failure')
+    return { args, extra }
+  }
+  const handler = toolHandler(raw)
+  assert.equal(getToolOperation(handler), raw)
+  assert.equal(getToolOperation(() => {}), undefined)
+  assert.deepEqual(await handler(undefined, 'context'), {
+    content: [{ type: 'text', text: JSON.stringify({ args: {}, extra: 'context' }, null, 2) }],
+  })
+  assert.deepEqual(await handler({ fail: true }), {
+    isError: true, content: [{ type: 'text', text: 'fixture failure' }],
+  })
+  await assert.rejects(getToolOperation(handler)({ fail: true }), /fixture failure/)
+})
+
+test('collector uses registration metadata, raw operation and strict input schema', async () => {
+  const raw = async args => args
+  const metadata = {
+    title: 'Fixture', annotations: { readOnlyHint: true },
+    inputSchema: {
+      nested: z.object({ flags: z.array(z.enum(['a', 'b'])).optional() }).optional(),
+      active: z.boolean().default(true),
+    },
+  }
+  const operations = collectOperations(server => {
+    server.registerTool('fixture', metadata, toolHandler(raw))
+    server.registerTool('empty', {}, toolHandler(raw))
+  }, {})
+  const op = operations.fixture
+  assert.equal(op.title, metadata.title)
+  assert.equal(op.inputSchema, metadata.inputSchema)
+  assert.equal(op.annotations, metadata.annotations)
+  assert.equal(op.operation, raw)
+  assert.deepEqual(parseOperationInput(op, {}), { active: true })
+  const args = { nested: { flags: ['a'] }, active: false }
+  assert.deepEqual(await op.operation(parseOperationInput(op, args)), args)
+  assert.throws(() => parseOperationInput(op, { extra: true }), { code: 'INVALID_ARGUMENT' })
+  assert.throws(() => parseOperationInput(op, { nested: { flags: ['c'] } }), { code: 'INVALID_ARGUMENT' })
+  assert.throws(() => parseOperationInput(op, null), { code: 'INVALID_ARGUMENT' })
+  assert.deepEqual(parseOperationInput(operations.empty, {}), {})
+  const schema = operationSchema(op)
+  assert.equal(schema.additionalProperties, false)
+  assert.equal(schema.properties.active.default, true)
+  assert.deepEqual(schema.properties.nested.properties.flags.items.enum, ['a', 'b'])
+  assert.ok(!schema.required?.includes('active'))
+})
+
+test('collector refuses duplicates and unsupported handlers', () => {
+  const handler = toolHandler(async () => null)
+  assert.throws(() => collectOperations(server => {
+    server.registerTool('same', {}, handler)
+    server.registerTool('same', {}, handler)
+  }, {}))
+  assert.throws(() => collectOperations(server => {
+    server.registerTool('custom', {}, async () => ({}))
+  }, {}))
+})
+
+test('API client defaults to fetch and supports an injected fetch', async t => {
+  const { origin, requests } = await fixture(t, (_, res) => json(res, { valid: true }))
+  assert.deepEqual(await createApiClient(origin).apiJson('GET', '/projects'), { valid: true })
+  assert.deepEqual(requests, ['GET /api/projects'])
+  const calls = []
+  const api = createApiClient(origin, { fetch: async (url, init) => {
+    calls.push({ url: String(url), init })
+    return Response.json({ injected: true })
+  } })
+  assert.deepEqual(await api.apiJson('POST', '/projects', { body: { name: 'fixture' } }), { injected: true })
+  assert.equal(calls[0].url, origin + '/api/projects')
+  assert.equal(calls[0].init.body, '{"name":"fixture"}')
+})
+
+test('shared project operations call the selected fixture and forward notification', async t => {
+  const { origin, requests } = await fixture(t, (_, res) => json(res, { id: 12 }))
+  const notifications = []
+  const operations = collectOperations(registerProjectTools, createCliApi(origin), {
+    notifyMutation: id => notifications.push(id),
+  })
+  const operation = operations.create_project
+  assert.deepEqual(await operation.operation(parseOperationInput(operation, { name: 'fixture' })), { id: 12 })
+  assert.deepEqual(requests, ['POST /api/projects'])
+  assert.deepEqual(notifications, [12])
+})
+
+test('guarded transport sanitizes HTTP failures and refuses redirects', async t => {
+  const { origin: outside, requests: outsideRequests } = await fixture(t, (_, res) => json(res, {}))
+  const { origin, requests } = await fixture(t, (req, res) => {
+    const status = Number(req.url.split('?')[0].split('/').pop())
+    if (status === 302) {
+      res.writeHead(status, { Location: outside })
+      res.end()
+    } else {
+      json(res, { error: 'sensitive body' }, status)
+    }
+  })
+  const api = createCliApi(origin)
+  for (const [status, code] of [[401, 'ACCESS_DENIED'], [403, 'ACCESS_DENIED'], [404, 'NOT_FOUND'], [500, 'HTTP_ERROR'], [302, 'HTTP_ERROR']]) {
+    await assert.rejects(api.apiJson('GET', '/' + status, { query: { secret: 'secret-value' } }), error => {
+      assert.equal(error.code, code)
+      assert.equal(error.status, status)
+      assert.equal(error.operation, 'GET /api/' + status)
+      assert.ok(!error.message.includes('sensitive body'))
+      return true
+    })
+  }
+  assert.equal(requests.length, 5)
+  assert.deepEqual(outsideRequests, [])
+  // The asset helper accepts stored file paths, but query-like inputs must remain on the selected origin.
+  await assert.rejects(api.fetchAssetBuffer('missing/404'), { code: 'NOT_FOUND' })
+})
+
+test('guarded transport reports malformed JSON and inaccessible endpoints safely', async t => {
+  const { origin } = await fixture(t, (_, res) => res.end('bad response'))
+  await assert.rejects(createCliApi(origin).apiJson('GET', '/projects'), { code: 'INVALID_RESPONSE' })
+  await assert.rejects(createCliApi('http://127.0.0.1:1').apiJson('GET', '/projects'), { code: 'UNREACHABLE' })
+})
+
+test('guarded transport preserves request cancellation', async t => {
+  const { origin, requests } = await fixture(t, () => {})
+  const api = createCliApi(origin)
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(api.apiJson('GET', '/projects', { signal: controller.signal }), { code: 'ABORTED' })
+  assert.deepEqual(requests, [])
+  const active = new AbortController()
+  const request = api.apiJson('GET', '/projects', { signal: active.signal })
+  setTimeout(() => active.abort(), 50)
+  await assert.rejects(request, { code: 'ABORTED' })
+  assert.deepEqual(requests, ['GET /api/projects'])
+})
+
+test('guarded transport stops waiting on a stalled JSON body', async t => {
+  const { origin } = await fixture(t, (_, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.write('{')
+  })
+  await assert.rejects(createCliApi(origin).apiJson('GET', '/projects'), { code: 'TIMEOUT' })
+})

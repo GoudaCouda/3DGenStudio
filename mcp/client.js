@@ -6,7 +6,7 @@
 // the existing route handlers unchanged, so the MCP layer stays a thin shell.
 import { Buffer } from 'node:buffer';
 
-export function createApiClient(baseUrl) {
+export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch } = {}) {
   const base = String(baseUrl || 'http://127.0.0.1:3001').replace(/\/+$/, '');
 
   async function parseJsonResponse(res, fallbackMessage) {
@@ -18,21 +18,22 @@ export function createApiClient(baseUrl) {
     return data;
   }
 
-  async function apiJson(method, apiPath, { body, query } = {}) {
+  async function apiJson(method, apiPath, { body, query, signal } = {}) {
     const url = new URL(`${base}/api${apiPath}`);
     for (const [key, value] of Object.entries(query || {})) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(signal ? { signal } : {})
     });
     return parseJsonResponse(res, `${method} /api${apiPath} failed`);
   }
 
   async function apiForm(method, apiPath, formData) {
-    const res = await fetch(`${base}/api${apiPath}`, { method, body: formData });
+    const res = await fetchImpl(`${base}/api${apiPath}`, { method, body: formData });
     return parseJsonResponse(res, `${method} /api${apiPath} failed`);
   }
 
@@ -73,7 +74,7 @@ export function createApiClient(baseUrl) {
   // parameter because not every tool takes an upload — a procedural tree's spec
   // IS its input, and it posts JSON.
   async function apiSse(apiPath, init, onProgress) {
-    const res = await fetch(`${base}/api${apiPath}`, { method: 'POST', ...init });
+    const res = await fetchImpl(`${base}/api${apiPath}`, { method: 'POST', ...init });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       const detail = data?.detail ? `: ${JSON.stringify(data.detail)}` : '';
@@ -107,7 +108,7 @@ export function createApiClient(baseUrl) {
   function subscribeSse(apiPath, onData, { onEnd } = {}) {
     const controller = new AbortController();
     (async () => {
-      const res = await fetch(`${base}/api${apiPath}`, {
+      const res = await fetchImpl(`${base}/api${apiPath}`, {
         headers: { Accept: 'text/event-stream' },
         signal: controller.signal
       });
@@ -130,7 +131,7 @@ export function createApiClient(baseUrl) {
 
   // Download a stored asset file as a Buffer.
   async function fetchAssetBuffer(filePath) {
-    const res = await fetch(assetUrl(filePath));
+    const res = await fetchImpl(assetUrl(filePath));
     if (!res.ok) throw new Error(`Failed to read asset file "${filePath}" (HTTP ${res.status})`);
     return Buffer.from(await res.arrayBuffer());
   }
@@ -145,16 +146,24 @@ export function jsonResult(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value ?? null, null, 2) }] };
 }
 
+const TOOL_OPERATION = Symbol();
+
+export function getToolOperation(handler) {
+  return handler?.[TOOL_OPERATION];
+}
+
 // Wrap a tool implementation: resolve to a JSON text result, surface thrown
 // errors as MCP tool errors (isError) instead of protocol-level failures.
 export function toolHandler(fn) {
-  return async (args, extra) => {
+  const handler = async (args, extra) => {
     try {
       return jsonResult(await fn(args ?? {}, extra));
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: String(err?.message || err) }] };
     }
   };
+  Object.defineProperty(handler, TOOL_OPERATION, { value: fn });
+  return handler;
 }
 
 // Progress reporter bound to the caller's progressToken (no-op when the client
