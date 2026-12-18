@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { toolHandler } from '../client.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Buffer } from 'node:buffer';
+import { Buffer, File } from 'node:buffer';
+import { fileURLToPath } from 'node:url';
 import {
   buildingAssetDigest, normalizeBuildingDoc, serializeBuildingDoc,
 } from '../../building/doc.js';
@@ -57,7 +58,7 @@ const DOC_SHAPE = z.record(z.string(), z.any());
 const BUILDING_TYPE = 'building';
 
 const STYLES_DIR = path.join(
-  path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+  path.dirname(fileURLToPath(import.meta.url)),
   '..', '..', 'resources', 'buildings', 'styles',
 );
 
@@ -118,10 +119,11 @@ function summarise(doc, compiled) {
  */
 async function loadDoc(api, assetId) {
   const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
-  if (!record?.filePath) throw new Error(`Asset ${assetId} has no file. Is it a Building?`);
-  const response = await fetch(api.assetUrl(record.filePath));
-  if (!response.ok) throw new Error(`Could not read the building file (HTTP ${response.status})`);
-  return { record, doc: normalizeBuildingDoc(await response.json()) };
+  if (!record?.filePath || String(record.assetTypeName || record.type || '').toLowerCase() !== BUILDING_TYPE) {
+    throw new Error(`Asset ${assetId} is not a Building with a stored file.`);
+  }
+  const bytes = await api.fetchAssetBuffer(record.filePath);
+  return { record, doc: normalizeBuildingDoc(JSON.parse(bytes.toString('utf8'))) };
 }
 
 /** Every shipped style pack, read off disk. The directory IS the index. */
@@ -563,6 +565,10 @@ export function registerBuildingTools(server, { api, notifyMutation }) {
     form.append('file', file);
     let saved;
     if (assetId) {
+      const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
+      if (String(record?.assetTypeName || record?.type || '').toLowerCase() !== BUILDING_TYPE) {
+        throw new Error(`Asset ${assetId} is not a Building.`);
+      }
       // The replace dialect: ONE `payload` JSON part. library-upload takes loose
       // fields instead, and getting the two the wrong way round produces a 400
       // that says nothing useful - see the header of src/utils/buildingApi.js.
@@ -574,11 +580,15 @@ export function registerBuildingTools(server, { api, notifyMutation }) {
       form.append('metadata', JSON.stringify(metadata));
       saved = await api.apiForm('POST', '/assets/library-upload', form);
     }
+    const savedId = Number(String(saved?.id ?? assetId ?? '').replace('library:', ''));
+    if (!Number.isSafeInteger(savedId) || savedId < 1) {
+      throw new Error('Studio did not return the saved building asset ID.');
+    }
     notifyMutation?.('assets');
 
     const compiled = compileBuilding(doc);
     return {
-      assetId: Number(String(saved?.id ?? assetId).replace('library:', '')),
+      assetId: savedId,
       name: safeName,
       filePath: saved?.filePath || null,
       created: !assetId,

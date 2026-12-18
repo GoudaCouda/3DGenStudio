@@ -34,14 +34,15 @@ export function sharedCommands(register, idFields = []) {
       inputSchema: operationSchema({ ...definition, schema }),
       outputFields: options.outputFields ?? [],
       outputFormats: options.outputFormats ?? ['json'],
-      mutates, destructive, isDestructive,
+      mutates, destructive, isDestructive, offline: options.offline,
       confirmation: options.confirmation,
       description: options.description ?? definition.description,
       sideEffect: options.sideEffect,
       validate,
       async run(studio, input) {
         const execute = async (rawInput, context) => {
-          const operation = collectOperations(register, createCliApi(studio.origin, { writeTimeoutMs: options.writeTimeoutMs }))[name]
+          const api = studio ? createCliApi(studio.origin, { writeTimeoutMs: options.writeTimeoutMs }) : undefined
+          const operation = collectOperations(register, api)[name]
           return operation.operation(parseOperationInput(operation, takesConfirmation ? { ...rawInput, confirm: true } : rawInput), context)
         }
         return options.run ? options.run(studio, input, execute) : execute(input)

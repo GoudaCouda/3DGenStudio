@@ -262,6 +262,18 @@ printf '%s\n' '{"preset":"oak","seed":208,"save":false}' | node cli/index.js tre
 
 Texture inputs take numeric image asset IDs from the global library. Supply alpha cut-outs in `leafImageAssetIds` or a prebuilt `leafAtlasAssetId`. Leaf cut-outs take precedence if both are supplied. Keep the texture references with your generation inputs when reproducing a textured result.
 
+## Procedural buildings
+
+Read the node catalog with `building describe-catalog`. Use `detail:"summary"` for discovery or `type:"mass"` for a single node’s full definition. Graph creation, compilation, wings, styles and reference edits work offline. List and get saved Building assets through the global library.
+
+```sh
+printf '%s\n' '{"name":"Hall","seed":0,"stages":[{"type":"mass","props":{"levelCount":2}},{"type":"roof","modes":{"kind":"hip"}}]}' | node cli/index.js building create-graph --json -
+```
+
+Use the returned `graph` as input for subsequent edits. Add a separately roofed volume with `building add-wing`. Applying a style pack rebuilds the stages between the footprint and output. Use `building set-reference` to append a library image or mesh to a slot, or set `replace:true` to replace that slot’s list. Node properties refer to slot names and the graph stores the asset IDs in its reference table.
+
+Run `building compile` and inspect the diagnostics before saving. Use `includeIr:true` only when you need the full geometry description. `building save` creates a global Building document with its reference digest. Pass `assetId` and `--confirm` to overwrite a Building. A graph that fails compilation requires an explicit `allowIncomplete:true` to save. New building thumbnails are rendered by the editor when opened and saved there.
+
 ## Control output size
 
 ```sh

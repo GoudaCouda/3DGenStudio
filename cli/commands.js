@@ -8,6 +8,7 @@ import { meshCommands } from './mesh-operations.js'
 import { batchCommands } from './batch-operations.js'
 import { animationCommands } from './animation-operations.js'
 import { treeCommands } from './tree-operations.js'
+import { buildingCommands } from './building-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -32,6 +33,7 @@ export const commands = {
   ...batchCommands,
   ...animationCommands,
   ...treeCommands,
+  ...buildingCommands,
 }
 
 function invalidArgument() {
@@ -62,6 +64,6 @@ export function validateInput(command, value, flags = {}) {
 export function describe(command) {
   if (command === undefined) return { version: 1, commands: Object.keys(commands) }
   if (!Object.hasOwn(commands, command)) invalidArgument()
-  const { inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation } = commands[command]
-  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation }
+  const { inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation, offline } = commands[command]
+  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation, offline }
 }
