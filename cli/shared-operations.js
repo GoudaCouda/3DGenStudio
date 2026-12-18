@@ -59,6 +59,8 @@ export function createCliApi(origin, { writeTimeoutMs = 60000 } = {}) {
   const selectedOrigin = new URL(origin).origin
   return createApiClient(selectedOrigin, {
     validateAssetPath,
+    sseTimeoutMs: writeTimeoutMs,
+    sseError: (code, apiPath) => new StudioError(code, 'POST /api' + apiPath),
     fetch: async (input, init = {}) => {
       const binary = typeof input === 'string' && input.startsWith(selectedOrigin + '/assets/')
       const eventStream = new Headers(init.headers).get('accept') === 'text/event-stream'

@@ -95,7 +95,10 @@ test('help and schema are offline', async t => {
       'cards.delete-attribute', 'workflows.list', 'workflows.inspect', 'workflows.import',
       'workflows.update', 'workflows.run', 'workflows.status', 'images.generate', 'images.edit',
       'mesh.generate', 'mesh.generate-tencent', 'mesh.generate-tripo', 'mesh.generate-hitem',
-      'mesh.result', 'mesh.edit', 'mesh.texture', 'mesh.rig-api'],
+      'mesh.result', 'mesh.edit', 'mesh.texture', 'mesh.rig-api',
+      'mesh.run-tool', 'mesh.auto-uv', 'mesh.auto-retopo', 'mesh.repair', 'mesh.auto-rig',
+      'mesh.optimize', 'mesh.move-pivot', 'mesh.transfer-rig', 'mesh.inspect', 'mesh.convert-fbx',
+      'mesh.bake-maps', 'mesh.generate-lods', 'mesh.generate-collision', 'mesh.export', 'mesh.describe', 'mesh.edit-parts'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

@@ -130,12 +130,14 @@ async function main() {
   const confirm = values.confirm === true
   if ((dryRun && !definition.mutates) || (confirm && !definition.destructive)) invalidArgument()
   const input = validateInput(command, await inputFrom(values.json), { dryRun, confirm })
+  const destructive = definition.isDestructive?.(input) ?? definition.destructive
+  if (confirm && !destructive) invalidArgument()
   const { output, fields } = outputOptions(command, values)
   if (dryRun) {
     if (fields || output !== 'json') invalidArgument()
     await writeJson(process.stdout, {
       operation: command, validated: true, mutates: definition.mutates,
-      destructive: definition.destructive, sideEffect: definition.sideEffect,
+      destructive, sideEffect: definition.sideEffect,
       backendChecks: 'unverified',
     })
     return
@@ -155,7 +157,8 @@ async function main() {
 }
 
 function errorExitCode(error) {
-  if (['INVALID_ARGUMENT', 'ACCESS_DENIED', 'NOT_FOUND', 'ABORTED', 'WORKFLOW_FAILED', 'PROVIDER_FAILED'].includes(error.code)) return 1
+  if (['INVALID_ARGUMENT', 'ACCESS_DENIED', 'NOT_FOUND', 'ABORTED', 'WORKFLOW_FAILED', 'PROVIDER_FAILED',
+    'LOCAL_TOOL_FAILED', 'FILE_EXISTS'].includes(error.code)) return 1
   if (error.code === 'HTTP_ERROR' && error.status !== 408 && error.status !== 429 && error.status < 500) return 1
   return 2
 }

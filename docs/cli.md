@@ -200,6 +200,23 @@ Provider runs can consume credits. Dry runs validate locally. Studio checks prov
 
 A built-in mesh generation that reaches its wait limit or uses `submitOnly:true` returns `status:"running"` and a `recovery` object. Pass that exact object to `mesh result --json -` on the same Studio origin. It includes the job IDs and any placement or tagging inputs needed to save the result. Failed result requests can also carry `recovery` on stderr. Poll sequentially. Studio saves the mesh when the result call sees completion, and repeating a completed result request can create duplicate assets. Check the project after an ambiguous response. If generation failed before any job ID was returned, inspect the card or provider dashboard for an accepted job before submitting again.
 
+## Local mesh tools
+
+Start with `mesh inspect` for mesh-readiness checks, or `mesh describe` for numbered parts and a PNG preview. Inspection includes a `fixCommand` and `fixArgs` where Studio has a corresponding tool. For part edits, pass the same `by` and `minPart` values used to describe the mesh. Read the returned part IDs again after each edit.
+
+```sh
+node cli/index.js schema mesh.optimize
+printf '%s\n' '{"projectId":12,"assetId":8,"options":{"simplify_ratio":0.5}}' | node cli/index.js mesh optimize --json - --dry-run
+```
+
+Use the typed `mesh` commands for UV unwrap, retopology, repair, optimization, pivot moves, auto-rigging, rig transfer, LODs, collision hulls, texture baking and FBX conversion. Use `mesh run-tool` for the legacy free-form operation options. Mesh-changing commands default to saving a new version. Replacing the selected asset file requires both `"saveMode":"replace"` in JSON and `--confirm` on the command line. Dry runs validate the request locally. Studio verifies asset access and service availability during execution.
+
+`mesh generate-lods` saves reduced levels as mesh versions. A ratio of 1 exports the original bytes and skips creating a version. `mesh generate-collision` saves a separate mesh asset, and `mesh bake-maps` saves separate project images. These three commands accept `save:false` and an optional `targetFolder`. `mesh export` copies the source file into `folder`, and `mesh convert-fbx` writes the converted file into `targetFolder`.
+
+Mesh exports write to the CLI machine and protect existing files. A multi-file export can write earlier files before it encounters an error. If project outputs were already saved, the CLI returns those assets with a warning for the failed folder export. Inspect the project and folder before retrying. The `preview.path` from mesh parts commands points to a local temporary PNG.
+
+Optimization, LODs, pivot moves and rig transfer run in Studio’s backend. The Python mesh-tools service handles inspection, UVs, retopology, repair, bake, collision and FBX conversion. Auto-rigging uses the separate rigging service. See the [mesh-processing reference](../skills/3dgenstudio/references/mesh-processing.md) for operation order and result checks.
+
 ## Control output size
 
 ```sh
@@ -221,7 +238,7 @@ Discovery checks targets in the following order.
    - The platform app data directory for Studio (`%APPDATA%/3DGenStudio` on Windows, `~/Library/Application Support/3DGenStudio` on macOS or `$XDG_CONFIG_HOME/3DGenStudio` on Linux, with `~/.config` as the Linux default).
 5. `http://127.0.0.1:3001`.
 
-The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per HTTP request for provider actions. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
+The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per provider action request and ten minutes per local mesh operation request, including processing streams. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
 
 ## Errors and exit status
 

@@ -11,6 +11,9 @@ const messages = {
   WORKFLOW_UNKNOWN: 'The workflow outcome is unknown. Check its prompt ID before retrying',
   PROVIDER_FAILED: 'The provider reported that the mesh job failed',
   PROVIDER_RESULT_UNKNOWN: 'Studio could not confirm the mesh result. Check project assets before polling again',
+  LOCAL_TOOL_FAILED: 'Studio reported that the local tool failed',
+  FILE_EXISTS: 'The output file already exists',
+  FILE_WRITE_FAILED: 'The CLI could not write the output file',
 }
 
 export class StudioError extends Error {

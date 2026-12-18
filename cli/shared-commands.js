@@ -6,7 +6,9 @@ export function sharedCommands(register, idFields = []) {
   return (name, options = {}) => {
     const definition = definitions[name]
     const mutates = options.mutates ?? (definition.annotations?.readOnlyHint !== true)
-    const destructive = definition.annotations?.destructiveHint === true
+    const alwaysDestructive = definition.annotations?.destructiveHint === true
+    const destructive = alwaysDestructive || Boolean(options.isDestructive)
+    const isDestructive = options.isDestructive ?? (() => alwaysDestructive)
     let schema = definition.schema
     for (const key of idFields) {
       if (!schema.shape[key]) continue
@@ -21,7 +23,7 @@ export function sharedCommands(register, idFields = []) {
     const validate = (input, flags) => {
       try {
         const validated = parseOperationInput({ ...definition, schema }, input)
-        if (destructive && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
+        if (isDestructive(validated) && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
         options.validate?.(validated, flags)
         return validated
       } catch {
@@ -32,7 +34,8 @@ export function sharedCommands(register, idFields = []) {
       inputSchema: operationSchema({ ...definition, schema }),
       outputFields: options.outputFields ?? [],
       outputFormats: options.outputFormats ?? ['json'],
-      mutates, destructive,
+      mutates, destructive, isDestructive,
+      confirmation: options.confirmation,
       description: options.description ?? definition.description,
       sideEffect: options.sideEffect,
       validate,

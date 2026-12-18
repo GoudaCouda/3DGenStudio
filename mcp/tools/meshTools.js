@@ -202,6 +202,9 @@ const COLLISION_OPTIONS = {
 // Fetch a project mesh asset's bytes plus the name to send them under.
 async function loadMeshAsset(api, projectId, assetId) {
   const asset = await findProjectAsset(api, projectId, assetId);
+  if (asset.type && String(asset.type).toLowerCase() !== 'mesh') {
+    throw new Error('Select a mesh asset from this project.');
+  }
   const assetFile = asset.filename || asset.filePath;
   const buffer = await api.fetchAssetBuffer(assetFile);
   return { asset, buffer, fileName: path.basename(String(assetFile)) || 'mesh.glb' };
@@ -238,7 +241,8 @@ async function saveNewAsset(api, projectId, buffer, { fileName, name, type, mime
 // Write files into an absolute folder on the host machine. /export/mesh is
 // content-agnostic — it takes any buffers — so LOD chains, hull GLBs, and baked
 // PNGs all go out through it.
-async function writeFilesToFolder(api, folder, files) {
+async function writeFilesToFolder(api, folder, files, extra) {
+  if (extra?.writeMeshFiles) return extra.writeMeshFiles(folder, files);
   const form = new FormData();
   form.append('folder', folder);
   for (const file of files) {
@@ -295,7 +299,7 @@ async function runMeshOperation(api, notifyMutation, args, extra) {
   if (operation === 'convert_fbx') {
     if (!targetFolder) throw new Error('convert_fbx requires targetFolder (absolute folder to write the .fbx into).');
     const fbxName = `${(name || asset.name || 'mesh').replace(/\.[^.]*$/, '')}.fbx`;
-    const written = await writeFilesToFolder(api, targetFolder, [{ buffer: resultBuffer, name: fbxName }]);
+    const written = await writeFilesToFolder(api, targetFolder, [{ buffer: resultBuffer, name: fbxName }], extra);
     await reportProgress(100, 100, 'FBX written');
     return { operation, stats, ...written };
   }
@@ -347,6 +351,10 @@ function imageAndJson(png, payload) {
 function errorResult(err) {
   const cause = err?.cause ? ` (${err.cause.code || err.cause.message || err.cause})` : '';
   return { isError: true, content: [{ type: 'text', text: `${String(err?.message || err)}${cause}` }] };
+}
+
+function previewHandler(operation) {
+  return toolHandler(operation, ({ png, result }) => imageAndJson(png, result), errorResult);
 }
 
 export function registerMeshToolTools(server, { api, notifyMutation }) {
@@ -592,7 +600,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     }
 
     const written = targetFolder
-      ? await writeFilesToFolder(api, targetFolder, maps.map(item => ({ buffer: item.buffer, name: item.fileName })))
+      ? await writeFilesToFolder(api, targetFolder, maps.map(item => ({ buffer: item.buffer, name: item.fileName })), extra)
       : null;
 
     await reportProgress(100, 100, 'Done');
@@ -670,7 +678,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     }
 
     const written = targetFolder
-      ? await writeFilesToFolder(api, targetFolder, levels.map(level => ({ buffer: level.buffer, name: level.fileName })))
+      ? await writeFilesToFolder(api, targetFolder, levels.map(level => ({ buffer: level.buffer, name: level.fileName })), extra)
       : null;
 
     await reportProgress(100, 100, 'Done');
@@ -729,7 +737,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     }
 
     const written = targetFolder
-      ? await writeFilesToFolder(api, targetFolder, [{ buffer: hullBuffer, name: hullFileName }])
+      ? await writeFilesToFolder(api, targetFolder, [{ buffer: hullBuffer, name: hullFileName }], extra)
       : null;
 
     await reportProgress(100, 100, 'Done');
@@ -745,9 +753,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       folder: z.string().min(1).describe('Absolute output folder'),
       fileName: z.string().optional().describe('Output file name (defaults to the asset\'s stored file name)')
     }
-  }, toolHandler(async ({ projectId, assetId, folder, fileName }) => {
+  }, toolHandler(async ({ projectId, assetId, folder, fileName }, extra) => {
     const { buffer, fileName: storedName } = await loadMeshAsset(api, projectId, assetId);
-    return writeFilesToFolder(api, folder, [{ buffer, name: fileName || storedName }]);
+    return writeFilesToFolder(api, folder, [{ buffer, name: fileName || storedName }], extra);
   }));
 
   // ---- parts: read and edit a mesh made of several pieces ------------------------------
@@ -773,31 +781,27 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       highlight: z.array(z.number().int()).optional().describe('Only colour and number these parts (the rest grey) - to check a few parts on a busy mesh.')
     },
     annotations: { readOnlyHint: true }
-  }, async (args, extra) => {
-    try {
-      const { projectId, assetId, highlight } = args;
-      const reportProgress = createProgressReporter(extra);
-      const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
-      await reportProgress(20, 100, 'Reading the parts');
-      const profile = await readRigProfile(api, asset.id);
-      const d = await runShapeRigTask('describe', { buffer, reading: readingOf(args), profile, highlight });
-      return imageAndJson(d.png, {
-        assetId: asset.id,
-        assetName: asset.name,
-        by: d.by,
-        triangles: d.triangles,
-        size: d.size,
-        parts: d.parts,
-        ...(d.specks ? { specks: d.specks } : {}),
-        hints: d.hints,
-        next: d.parts.length > 1
-          ? 'Fix the mesh with edit_mesh_parts (delete a stand or debris, move a part into place, separate a prop), or pass these part numbers to build_rig / rebind_weights parts {"<id>": "<bone or chain>"} to make props follow one bone.'
-          : 'One part: analyze_shape shows its limbs, build_rig rigs it.'
-      });
-    } catch (err) {
-      return errorResult(err);
-    }
-  });
+  }, previewHandler(async (args, extra) => {
+    const { projectId, assetId, highlight } = args;
+    const reportProgress = createProgressReporter(extra);
+    const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
+    await reportProgress(20, 100, 'Reading the parts');
+    const profile = await readRigProfile(api, asset.id);
+    const d = await runShapeRigTask('describe', { buffer, reading: readingOf(args), profile, highlight });
+    return { png: d.png, result: {
+      assetId: asset.id,
+      assetName: asset.name,
+      by: d.by,
+      triangles: d.triangles,
+      size: d.size,
+      parts: d.parts,
+      ...(d.specks ? { specks: d.specks } : {}),
+      hints: d.hints,
+      next: d.parts.length > 1
+        ? 'Fix the mesh with edit_mesh_parts (delete a stand or debris, move a part into place, separate a prop), or pass these part numbers to build_rig / rebind_weights parts {"<id>": "<bone or chain>"} to make props follow one bone.'
+        : 'One part: analyze_shape shows its limbs, build_rig rigs it.'
+    } };
+  }));
 
   const vec3 = z.tuple([z.number(), z.number(), z.number()]);
   server.registerTool('edit_mesh_parts', {
@@ -829,34 +833,30 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       rename: z.record(z.string(), z.string()).optional().describe('Node reading only: { "<partId>": "<new node name>" }.'),
       ...saveFields
     }
-  }, async (args, extra) => {
-    try {
-      const { projectId, assetId, saveMode = 'version', name } = args;
-      const ops = {};
-      for (const key of ['delete', 'keep', 'deleteSpecks', 'transform', 'separate', 'rename']) if (args[key] !== undefined) ops[key] = args[key];
-      if (!Object.keys(ops).length) throw new Error('Nothing to do: give at least one of delete, keep, deleteSpecks, transform, separate, rename.');
-      const reportProgress = createProgressReporter(extra);
-      const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
-      if (!/\.glb$/i.test(String(asset.filename || asset.filePath))) throw new Error('edit_mesh_parts edits GLB meshes.');
-      await reportProgress(20, 100, 'Editing the parts');
-      const profile = await readRigProfile(api, asset.id);
-      const result = await runShapeRigTask('edit', { buffer, reading: readingOf(args), ops, profile });
-      await reportProgress(80, 100, 'Saving');
-      const saved = await saveMeshVersion(api, asset, result.buffer, { saveMode, name: name || `${asset.name || 'Mesh'} (parts edited)` });
-      const savedId = saved?.asset?.id ?? saved?.id ?? asset.id;
-      notifyMutation(projectId);
-      const after = result.after;
-      return imageAndJson(after.png, {
-        sourceAssetId: asset.id,
-        assetId: savedId,
-        ...(savedId !== asset.id ? { version: { assetId: savedId, sourceAssetId: asset.id } } : {}),
-        done: result.report,
-        after: { by: after.by, triangles: after.triangles, size: after.size, parts: after.parts, ...(after.specks ? { specks: after.specks } : {}) },
-        hints: after.hints,
-        next: `Parts are renumbered: use the numbers above with asset ${savedId}.`
-      });
-    } catch (err) {
-      return errorResult(err);
-    }
-  });
+  }, previewHandler(async (args, extra) => {
+    const { projectId, assetId, saveMode = 'version', name } = args;
+    const ops = {};
+    for (const key of ['delete', 'keep', 'deleteSpecks', 'transform', 'separate', 'rename']) if (args[key] !== undefined) ops[key] = args[key];
+    if (!Object.keys(ops).length) throw new Error('Nothing to do: give at least one of delete, keep, deleteSpecks, transform, separate, rename.');
+    const reportProgress = createProgressReporter(extra);
+    const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
+    if (!/\.glb$/i.test(String(asset.filename || asset.filePath))) throw new Error('edit_mesh_parts edits GLB meshes.');
+    await reportProgress(20, 100, 'Editing the parts');
+    const profile = await readRigProfile(api, asset.id);
+    const result = await runShapeRigTask('edit', { buffer, reading: readingOf(args), ops, profile });
+    await reportProgress(80, 100, 'Saving');
+    const saved = await saveMeshVersion(api, asset, result.buffer, { saveMode, name: name || `${asset.name || 'Mesh'} (parts edited)` });
+    const savedId = saved?.asset?.id ?? saved?.id ?? asset.id;
+    notifyMutation(projectId);
+    const after = result.after;
+    return { png: after.png, result: {
+      sourceAssetId: asset.id,
+      assetId: savedId,
+      ...(savedId !== asset.id ? { version: { assetId: savedId, sourceAssetId: asset.id } } : {}),
+      done: result.report,
+      after: { by: after.by, triangles: after.triangles, size: after.size, parts: after.parts, ...(after.specks ? { specks: after.specks } : {}) },
+      hints: after.hints,
+      next: `Parts are renumbered: use the numbers above with asset ${savedId}.`
+    } };
+  }));
 }

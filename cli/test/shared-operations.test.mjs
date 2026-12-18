@@ -6,6 +6,21 @@ import { registerProjectTools } from '../../mcp/tools/projects.js'
 import { collectOperations, createCliApi, operationSchema, parseOperationInput } from '../shared-operations.js'
 import { fixture, json } from './fixture.mjs'
 
+test('a local tool stream deadline covers the response body', async t => {
+  const { origin } = await fixture(t, (req, res) => {
+    assert.equal(req.headers.accept, 'text/event-stream')
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('data: {"type":"progress","frac":0.5}\n\n')
+  })
+  const api = createCliApi(origin, { writeTimeoutMs: 1000 })
+  let progress = 0
+  await assert.rejects(api.apiFormSse('/meshes/repair', new FormData(), () => { progress += 1 }), {
+    code: 'TIMEOUT',
+    operation: 'POST /api/meshes/repair',
+  })
+  assert.equal(progress, 1)
+})
+
 test('toolHandler retains its MCP envelopes and exposes the raw implementation', async () => {
   const raw = async (args, extra) => {
     if (args.fail) throw new Error('fixture failure')

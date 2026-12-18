@@ -4,6 +4,7 @@ import { assetCommands } from './asset-operations.js'
 import { boardCommands } from './board-operations.js'
 import { workflowCommands } from './workflow-operations.js'
 import { actionCommands } from './action-operations.js'
+import { meshCommands } from './mesh-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -24,6 +25,7 @@ export const commands = {
   ...boardCommands,
   ...workflowCommands,
   ...actionCommands,
+  ...meshCommands,
 }
 
 function invalidArgument() {
@@ -54,6 +56,6 @@ export function validateInput(command, value, flags = {}) {
 export function describe(command) {
   if (command === undefined) return { version: 1, commands: Object.keys(commands) }
   if (!Object.hasOwn(commands, command)) invalidArgument()
-  const { inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect } = commands[command]
-  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect }
+  const { inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation } = commands[command]
+  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect, confirmation }
 }

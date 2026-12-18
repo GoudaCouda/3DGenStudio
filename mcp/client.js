@@ -6,7 +6,7 @@
 // the existing route handlers unchanged, so the MCP layer stays a thin shell.
 import { Buffer } from 'node:buffer';
 
-export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, validateAssetPath = () => {} } = {}) {
+export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, validateAssetPath = () => {}, sseTimeoutMs, sseError } = {}) {
   const base = String(baseUrl || 'http://127.0.0.1:3001').replace(/\/+$/, '');
 
   async function parseJsonResponse(res, fallbackMessage) {
@@ -48,7 +48,7 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
       for (const line of raw.split('\n')) {
         if (!line.startsWith('data:')) continue;
         try {
-          onData(JSON.parse(line.slice(5).trim()));
+          if (onData(JSON.parse(line.slice(5).trim())) === true) return true;
         } catch {
           // Non-JSON data frame — ignore.
         }
@@ -59,10 +59,13 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      let sep;
-      while ((sep = buffer.indexOf('\n\n')) >= 0) {
-        handleEvent(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
+      let separator;
+      while ((separator = /\r?\n\r?\n/.exec(buffer)) !== null) {
+        if (handleEvent(buffer.slice(0, separator.index))) {
+          void reader.cancel().catch(() => {});
+          return;
+        }
+        buffer = buffer.slice(separator.index + separator[0].length);
       }
     }
     if (buffer.trim()) handleEvent(buffer);
@@ -74,7 +77,13 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
   // parameter because not every tool takes an upload — a procedural tree's spec
   // IS its input, and it posts JSON.
   async function apiSse(apiPath, init, onProgress) {
-    const res = await fetchImpl(`${base}/api${apiPath}`, { method: 'POST', ...init });
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'text/event-stream');
+    const signal = sseTimeoutMs === undefined ? undefined : AbortSignal.timeout(sseTimeoutMs);
+    const res = await fetchImpl(`${base}/api${apiPath}`, { method: 'POST', ...init, headers, signal }).catch(error => {
+      if (signal?.aborted && sseError) throw sseError('TIMEOUT', apiPath);
+      throw error;
+    });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       const detail = data?.detail ? `: ${JSON.stringify(data.detail)}` : '';
@@ -83,14 +92,20 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
 
     let doneEvent = null;
     let errorEvent = null;
-    await readSseStream(res.body, evt => {
-      if (evt?.type === 'progress') onProgress?.(evt);
-      else if (evt?.type === 'done') doneEvent = evt;
-      else if (evt?.type === 'error') errorEvent = evt;
-    });
+    try {
+      await readSseStream(res.body, evt => {
+        if (evt?.type === 'done') doneEvent = evt;
+        else if (evt?.type === 'error') errorEvent = evt;
+        else if (evt?.type === 'progress') onProgress?.(evt);
+        return Boolean(doneEvent || errorEvent);
+      });
+    } catch (error) {
+      if (sseError) throw sseError(signal?.aborted ? 'TIMEOUT' : 'UNREACHABLE', apiPath);
+      throw error;
+    }
 
-    if (errorEvent) throw new Error(errorEvent.detail || 'The mesh tool reported an error.');
-    if (!doneEvent) throw new Error('The mesh tool finished without returning a result.');
+    if (errorEvent) throw sseError?.('LOCAL_TOOL_FAILED', apiPath) ?? new Error(errorEvent.detail || 'The mesh tool reported an error.');
+    if (!doneEvent) throw sseError?.('INVALID_RESPONSE', apiPath) ?? new Error('The mesh tool finished without returning a result.');
     return doneEvent;
   }
 
@@ -113,7 +128,7 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
         signal: controller.signal
       });
       if (!res.ok) throw new Error(`SSE /api${apiPath} failed (HTTP ${res.status})`);
-      await readSseStream(res.body, onData);
+      await readSseStream(res.body, event => { onData(event); });
       throw new Error(`SSE /api${apiPath} ended unexpectedly`);
     })().catch(err => {
       if (!controller.signal.aborted) onEnd?.(err);
@@ -156,12 +171,14 @@ export function getToolOperation(handler) {
 
 // Wrap a tool implementation: resolve to a JSON text result, surface thrown
 // errors as MCP tool errors (isError) instead of protocol-level failures.
-export function toolHandler(fn, render = jsonResult) {
+export function toolHandler(fn, render = jsonResult, renderError = err => ({
+  isError: true, content: [{ type: 'text', text: String(err?.message || err) }]
+})) {
   const handler = async (args, extra) => {
     try {
       return render(await fn(args ?? {}, extra));
     } catch (err) {
-      return { isError: true, content: [{ type: 'text', text: String(err?.message || err) }] };
+      return renderError(err);
     }
   };
   Object.defineProperty(handler, TOOL_OPERATION, { value: fn });
