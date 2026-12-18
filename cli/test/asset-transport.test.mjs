@@ -60,4 +60,3 @@ test('multipart malformed responses and binary header timeouts are classified', 
   await assert.rejects(api.apiForm('POST', '/assets/library/import', new FormData()), { code: 'INVALID_RESPONSE' })
   await assert.rejects(api.fetchAssetBuffer('stall'), { code: 'TIMEOUT' })
 })
-
