@@ -88,7 +88,11 @@ test('help and schema are offline', async t => {
       'system.stats', 'projects.summary', 'assets.list', 'assets.library',
       'assets.tags', 'assets.tag', 'assets.find-by-tags', 'assets.upload', 'assets.link',
       'assets.unlink', 'assets.download', 'assets.delete', 'assets.import-library',
-      'assets.rename-library', 'assets.delete-library', 'assets.view'],
+      'assets.rename-library', 'assets.delete-library', 'assets.view',
+      'graph.get', 'graph.create-node', 'graph.update-node', 'graph.move-node', 'graph.delete-node',
+      'graph.connect-nodes', 'graph.disconnect-nodes', 'cards.list', 'cards.create', 'cards.move',
+      'cards.delete', 'cards.list-attributes', 'cards.create-attribute', 'cards.update-attribute',
+      'cards.delete-attribute'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

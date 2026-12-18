@@ -166,6 +166,10 @@ for their forced unlink and permanent removal is required before using
 `force:true` with `--confirm`. Review the exact affected entry and project
 links before confirming.
 
+## Graph and Kanban
+
+Run `node cli/index.js schema graph.connect-nodes` or `node cli/index.js schema cards.move` for exact inputs. The `graph` group reads the graph, creates, updates, moves and deletes nodes, and connects or disconnects edges. The `cards` group lists, creates, moves and deletes Kanban cards, and lists, creates, updates and deletes card attributes. Graph and card reads require a project ID. Card commands preserve numeric IDs and string keys returned by Studio. Node, card and attribute deletions require `--confirm`. See the [graph and Kanban reference](../skills/3dgenstudio/references/graph-cards.md) for selection and wiring guidance.
+
 ## Control output size
 
 ```sh

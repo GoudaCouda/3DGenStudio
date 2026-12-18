@@ -12,6 +12,12 @@ const NODE_KINDS = {
   image_compare: 'Image Compare'
 };
 
+export function graphNodeUpdates(updates) {
+  const body = Object.fromEntries(Object.entries(updates).filter(([, value]) => value !== undefined));
+  if (Object.keys(body).length === 0) throw new Error('Provide at least one field to update.');
+  return body;
+}
+
 export function registerGraphTools(server, { api, notifyMutation }) {
   server.registerTool('get_graph', {
     title: 'Get graph',
@@ -67,8 +73,7 @@ export function registerGraphTools(server, { api, notifyMutation }) {
       metadata: z.record(z.string(), z.any()).optional()
     }
   }, toolHandler(async ({ projectId, nodeId, ...updates }) => {
-    const body = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) throw new Error('Provide at least one field to update.');
+    const body = graphNodeUpdates(updates);
     const node = await api.apiJson('PUT', `/graph/nodes/${nodeId}`, { body: { projectId, ...body } });
     notifyMutation(projectId);
     return node;

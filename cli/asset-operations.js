@@ -4,10 +4,10 @@ import path from 'node:path'
 import { absoluteFolder, localFileName, localSource, storageReference } from './asset-paths.js'
 import { z } from 'zod'
 import { registerAssetTools, validateTagMode } from '../mcp/tools/assets.js'
-import { collectOperations, parseOperationInput, operationSchema, createCliApi } from './shared-operations.js'
+import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const definitions = collectOperations(registerAssetTools)
+const sharedAssetCommand = sharedCommands(registerAssetTools, ['projectId', 'assetId'])
 const detail = z.enum(['compact', 'full']).default('compact')
 const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
 
@@ -17,48 +17,6 @@ function libraryItem(item) {
   }
   const { id, assetId, name } = item
   return typeof name === 'string' ? { id, assetId, name } : { id, assetId }
-}
-
-export function sharedAssetCommand(name, options = {}) {
-  const definition = definitions[name]
-  const mutates = options.mutates ?? (definition.annotations?.readOnlyHint !== true)
-  const destructive = definition.annotations?.destructiveHint === true
-  let schema = definition.schema
-  for (const key of ['projectId', 'assetId']) {
-    if (!schema.shape[key]) continue
-    const original = schema.shape[key]
-    const optional = original.isOptional()
-    const positiveId = (optional ? original.unwrap() : original).min(1).max(Number.MAX_SAFE_INTEGER)
-    schema = schema.extend({ [key]: optional ? positiveId.optional().describe(original.description) : positiveId })
-  }
-  if (destructive) schema = schema.omit({ confirm: true })
-  if (options.schema) schema = options.schema(schema)
-  const validate = (input, flags) => {
-    try {
-      const validated = parseOperationInput({ ...definition, schema }, input)
-      if (destructive && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
-      options.validate?.(validated, flags)
-      return validated
-    } catch {
-      throw new StudioError('INVALID_ARGUMENT', 'cli')
-    }
-  }
-  return {
-    inputSchema: operationSchema({ ...definition, schema }),
-    outputFields: options.outputFields ?? [],
-    outputFormats: options.outputFormats ?? ['json'],
-    mutates, destructive,
-    description: options.description ?? definition.description,
-    sideEffect: options.sideEffect,
-    validate,
-    async run(studio, input) {
-      const execute = async (rawInput) => {
-        const operation = collectOperations(registerAssetTools, createCliApi(studio.origin))[name]
-        return operation.operation(parseOperationInput(operation, destructive ? { ...rawInput, confirm: true } : rawInput))
-      }
-      return options.run ? options.run(studio, input, execute) : execute(input)
-    },
-  }
 }
 
 function validateLibraryReference({ kind, type, filename, filePath, name }) {

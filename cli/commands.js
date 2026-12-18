@@ -1,6 +1,7 @@
 import { StudioError } from './studio.js'
 import { projectCommands } from './project-operations.js'
 import { assetCommands } from './asset-operations.js'
+import { boardCommands } from './board-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -18,6 +19,7 @@ export const commands = {
   'projects.summary': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name', 'assets'], async (studio, { id }) =>
     studio.projects.summary(id)),
   ...assetCommands,
+  ...boardCommands,
 }
 
 function invalidArgument() {

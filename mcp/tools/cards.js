@@ -15,7 +15,7 @@ const KANBAN_COLUMNS = {
   'rigging': 6
 };
 
-function resolveColumnId(column) {
+export function resolveColumnId(column) {
   if (typeof column === 'number') return column;
   const id = KANBAN_COLUMNS[String(column || '').trim().toLowerCase()];
   if (!id) {

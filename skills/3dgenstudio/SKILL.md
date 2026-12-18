@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use when discovering a running 3D Gen Studio instance, selecting a project, finding or inspecting images, meshes, edits and versions, transferring or tagging assets, or managing projects and settings.
+description: Use when working with 3D Gen Studio projects, images, meshes, edits, versions, asset tags and transfers, graph nodes, Kanban cards or Studio settings.
 ---
 
 # Studio projects and assets
@@ -27,3 +27,6 @@ deletion, settings and system stats, follow the [project operations reference](r
 For library search and paging, exact edit/version selection, tags, previews,
 file transfer and safe linking or deletion, follow the
 [asset operations reference](references/asset-operations.md).
+
+For wiring graph nodes, moving Kanban cards or targeting generation results, see the
+[graph and Kanban reference](references/graph-cards.md).
