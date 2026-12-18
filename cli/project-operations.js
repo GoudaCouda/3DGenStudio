@@ -22,10 +22,11 @@ function invalid() {
 
 function bundleFolder(folder) {
   // The folder is interpreted by the selected Studio host. Support absolute
-  // Windows and POSIX syntax, requiring a canonical path without traversal.
+  // Windows and POSIX paths without traversal.
   if (/[\x00-\x1f\x7f]/.test(folder) || folder !== folder.trim()) invalid()
-  const style = /^[a-z]:[\\/]|^\\\\/i.test(folder) ? path.win32 : path.posix
-  if (folder.startsWith('\\\\') && !/^\\\\[^\\/]+[\\/][^\\/]+/.test(folder)) invalid()
+  const networkRoot = /^[\\/]{2}/.test(folder)
+  if (networkRoot && !/^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/.test(folder)) invalid()
+  const style = networkRoot || /^[a-z]:[\\/]/i.test(folder) ? path.win32 : path.posix
   if (!style.isAbsolute(folder) || folder.split(/[\\/]/).some(part => part === '.' || part === '..')) invalid()
   if (style === path.win32 && (
     /[<>:"|?*]/.test(folder.slice(2)) ||

@@ -76,7 +76,9 @@ to false. Export and import require an absolute folder path on the Studio
 host without traversal components or control characters. Export writes a
 bundle beneath the destination folder and returns its path. Import expects
 a bundle folder containing exactly one .3dgp manifest. Both accept an
-optional name override. Use a host-appropriate Windows or POSIX path.
+optional name override. Use a host-appropriate Windows or POSIX path. A double-leading slash is
+interpreted as a Windows UNC path and requires both a server and share.
+Device namespaces are refused.
 
 Settings reads and update results redact credential values. Updates deep-merge
 the supplied settings object and refuse credential-looking keys at any depth.

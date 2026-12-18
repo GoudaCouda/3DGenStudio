@@ -58,6 +58,7 @@ test('project detail, mutation mapping and local bundles', async t => {
   ok(await run('projects.export', { projectId: 12, folder }), { folder: 'bundle.3dgp', name: 'Props', assetCount: 2, fileCount: 2 })
   ok(await run('projects.import', { folder, name: 'Imported' }), project)
   ok(await run('projects.delete', { projectId: 12, deleteAssets: true }, '--confirm'), { deleted: true, projectId: 12 })
+  ok(await run('projects.delete', { projectId: 12 }, '--confirm'), { deleted: true, projectId: 12 })
   assert.deepEqual(bodies, [
     { name: 'Props', description: '', preset: 'Graph' },
     { name: 'Props', description: '', preset: 'Batch' },
@@ -66,7 +67,7 @@ test('project detail, mutation mapping and local bundles', async t => {
   assert.deepEqual(requests.filter(request => !request.endsWith('/health')), [
     'GET /api/projects', 'GET /api/projects/12', 'POST /api/projects', 'POST /api/projects',
     'PUT /api/projects/12', 'POST /api/projects/12/export', 'POST /api/projects/import',
-    'DELETE /api/projects/12?deleteAssets=true',
+    'DELETE /api/projects/12?deleteAssets=true', 'DELETE /api/projects/12',
   ])
 })
 
@@ -104,6 +105,7 @@ test('dry runs and invalid mutations never connect', async t => {
     assert.equal(JSON.parse(result.stdout).validated, true)
   }
   for (const [command, input, ...flags] of [
+    ['projects.delete', { projectId: 12 }],
     ['projects.delete', { projectId: 12, confirm: true }],
     ['projects.create', { name: '', preset: 'graph' }],
     ['projects.update', { projectId: 12 }, '--dry-run'],
@@ -116,5 +118,24 @@ test('dry runs and invalid mutations never connect', async t => {
     ['projects.create', { name: 'Props', unknown: true }],
     ['system.stats', {}, '--dry-run'],
   ]) invalid(await run(command, input, ...flags))
+  assert.deepEqual(requests, [])
+})
+test('bundle paths reject device namespaces and incomplete or ambiguous UNC roots before requests', async t => {
+  const { run, requests } = await studio(t)
+  for (const folder of [
+    '//', '//server', '//server/', '///server/share',
+    '//?/C:/bad', '//./C:/bad', String.raw`\\?\C:\bad`, String.raw`\\.\C:\bad`,
+    String.raw`\\server`, String.raw`/\server/share`, String.raw`\/server/share`,
+    '//server/NUL', '//server/sh?re',
+  ]) {
+    invalid(await run('projects.import', { folder }, '--dry-run'))
+    invalid(await run('projects.export', { projectId: 12, folder }))
+  }
+  for (const folder of ['/tmp/studio', 'C:/studio', String.raw`C:\Studio\Bundle`,
+    '//server/share/bundle', String.raw`\\server\share\bundle`]) {
+    const result = await run('projects.import', { folder }, '--dry-run')
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(JSON.parse(result.stdout).validated, true)
+  }
   assert.deepEqual(requests, [])
 })
