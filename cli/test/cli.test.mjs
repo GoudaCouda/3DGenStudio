@@ -103,7 +103,8 @@ test('help and schema are offline', async t => {
       'animation.describe-rig', 'animation.inspect-rig', 'animation.annotate-rig', 'animation.rig-rigid-parts',
       'animation.analyze-shape', 'animation.build-rig', 'animation.rename-bones', 'animation.add-bone',
       'animation.split-bone', 'animation.rebind-weights', 'animation.preview', 'animation.save',
-      'animation.list', 'animation.list-motion-library', 'animation.publish', 'animation.delete'],
+      'animation.list', 'animation.list-motion-library', 'animation.publish', 'animation.delete',
+      'tree.list-presets', 'tree.preview-skeleton', 'tree.generate'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

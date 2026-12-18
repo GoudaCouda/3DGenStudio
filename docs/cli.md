@@ -247,6 +247,21 @@ printf '%s\n' '{"projectId":12,"assetId":8,"clip":"Idle","frames":4}' | node cli
 
 To export, choose the saved version ID. Use `mesh export` for the GLB with its embedded clips or `mesh convert-fbx` for Blender conversion with animation takes. Both write to the CLI machine and protect existing files.
 
+## Procedural trees
+
+Use `tree list-presets` to discover species and their complete TreeSpecs. Pass `{"preset":"oak"}` to select one. The tree commands use Studio’s Python mesh-tools service.
+
+```sh
+printf '%s\n' '{"preset":"oak","seed":208}' | node cli/index.js tree preview-skeleton --json - --fields spec,stats,bounds
+printf '%s\n' '{"preset":"oak","seed":208,"save":false}' | node cli/index.js tree generate --json -
+```
+
+`tree preview-skeleton` returns branch polylines, radii, bounds, and the resolved spec. Default quality is 0.2 for fast iteration. Use `quality:1` when you need the generation-resolution skeleton. Pass the returned `spec` into generation to reuse the exact shape settings. A full spec takes precedence over the preset. Explicit `seed` and sparse `overrides` change the supplied base, with the explicit seed taking precedence over a seed in the spec.
+
+`tree generate` saves a GLB to the selected project or to the global library when `projectId` is omitted. Use `save:false` for resolved settings and mesh statistics without creating an asset. The saved asset includes the TreeSpec in `metadata.treeSpec`, and `savedAsset.url` serves the GLB. Use `mesh export` to copy a project-linked tree to a local folder.
+
+Texture inputs take numeric image asset IDs from the global library. Supply alpha cut-outs in `leafImageAssetIds` or a prebuilt `leafAtlasAssetId`. Leaf cut-outs take precedence if both are supplied. Keep the texture references with your generation inputs when reproducing a textured result.
+
 ## Control output size
 
 ```sh
@@ -268,7 +283,7 @@ Discovery checks targets in the following order.
    - The platform app data directory for Studio (`%APPDATA%/3DGenStudio` on Windows, `~/Library/Application Support/3DGenStudio` on macOS or `$XDG_CONFIG_HOME/3DGenStudio` on Linux, with `~/.config` as the Linux default).
 5. `http://127.0.0.1:3001`.
 
-The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per provider action request and ten minutes per local mesh or rigging operation request, including processing streams. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
+The first three explicit targets are authoritative. Runtime files supply valid loopback ports, and discovery skips missing, invalid or stale files. Access denial and cancellation stop discovery. Read requests have a five-second timeout. Shared mutation requests have a sixty-second timeout, with up to five minutes per provider action request and ten minutes per local mesh, rigging, or tree generation request, including processing streams. A provider polling budget controls when the CLI stops starting new result requests. An in-flight request can still finish beyond that budget. The CLI supports local unauthenticated Studio instances.
 
 ## Errors and exit status
 

@@ -3,6 +3,9 @@ import { Buffer } from 'node:buffer';
 import { toolHandler, createProgressReporter, withAssetUrls } from '../client.js';
 import { applyAssetTags, tagsInput } from '../assetTags.js';
 
+export class TreeInputError extends Error {}
+export class TreeOutputError extends Error {}
+
 // Procedural tree generation, served by the Python mesh-tools service (:8200).
 //
 // The contract worth understanding before using these: THE TREE IS THE SPEC. A
@@ -84,14 +87,23 @@ async function makeAssetResolver(api) {
     // "library:<id>" display id, so match on whichever is present.
     const asset = cache.find(a => Number(a?.assetId) === Number(assetId)
       || String(a?.id) === String(assetId));
-    if (!asset) throw new Error(`Image asset ${assetId} not found (use list_assets to find valid ids).`);
+    if (!asset) throw new TreeInputError(`Image asset ${assetId} not found.`);
+    if (asset.type && String(asset.type).toLowerCase() !== 'image') {
+      throw new TreeInputError(`Asset ${assetId} is not an image.`);
+    }
     // `filename` is relative to the /assets mount; `filePath` is storage-prefixed.
     // fetchAssetBuffer strips the prefix, but prefer the one that needs no fixing.
     const file = asset.filename || asset.filePath;
-    if (!file) throw new Error(`Image asset ${assetId} has no stored file.`);
+    if (!file) throw new TreeInputError(`Image asset ${assetId} has no stored file.`);
     const buffer = await api.fetchAssetBuffer(file);
     return buffer.toString('base64');
   };
+}
+
+function treeSourceBody({ preset, ...source }) {
+  // The service prefers a preset if both keys are sent. Tool callers passing
+  // the resolved spec expect to retain its edits and provenance.
+  return source.spec !== undefined || preset === undefined ? source : { ...source, preset };
 }
 
 async function saveTreeAsset(api, { projectId, buffer, name, spec, stats }) {
@@ -130,7 +142,8 @@ export function registerTreeTools(server, { api, notifyMutation }) {
   server.registerTool('list_tree_presets', {
     title: 'List tree presets',
     description: 'List the tuned species presets the procedural tree generator ships (oak, pine, birch, poplar, willow, palm, bush, bonsai, sapling, dead). Each entry carries its complete TreeSpec, so you can read a preset, patch it, and pass it back as `spec`. Requires the Python mesh-tools service (:8200) running.',
-    inputSchema: {}
+    inputSchema: {},
+    annotations: { readOnlyHint: true }
   }, toolHandler(() => api.apiJson('GET', '/tree/presets')));
 
   server.registerTool('preview_tree_skeleton', {
@@ -139,8 +152,9 @@ export function registerTreeTools(server, { api, notifyMutation }) {
     inputSchema: {
       ...treeSource,
       quality: z.number().min(0.02).max(1).default(0.2).describe('Skeleton resolution. 0.2 answers in ~100ms and reads as the same tree; 1.0 matches exactly what generate_tree would build.')
-    }
-  }, toolHandler(args => api.apiJson('POST', '/tree/preview', { body: args })));
+    },
+    annotations: { readOnlyHint: true }
+  }, toolHandler(args => api.apiJson('POST', '/tree/preview', { body: treeSourceBody(args) })));
 
   server.registerTool('generate_tree', {
     title: 'Generate a procedural tree',
@@ -169,17 +183,17 @@ export function registerTreeTools(server, { api, notifyMutation }) {
     // call, and firing them in parallel would have every one of them fetch it.
     const barkTexture = await loadTexture(trunkTextureAssetId);
     const branchTexture = await loadTexture(branchTextureAssetId);
-    const leafAtlas = await loadTexture(leafAtlasAssetId);
+    const leafAtlas = leafImageAssetIds?.length ? null : await loadTexture(leafAtlasAssetId);
     const leafImages = [];
     for (const id of leafImageAssetIds || []) leafImages.push(await loadTexture(id));
 
     await reportProgress(5, 100, 'Growing tree');
     const done = await api.apiJsonSse('/tree/generate', {
-      ...source,
+      ...treeSourceBody(source),
       format: 'glb',
       bark_texture_b64: barkTexture,
       branch_texture_b64: branchTexture,
-      leaf_images_b64: leafImages.filter(Boolean).length ? leafImages.filter(Boolean) : null,
+      leaf_images_b64: leafImages.length ? leafImages : null,
       leaf_atlas_b64: leafAtlas
     }, evt => {
       const frac = Number(evt?.frac);
@@ -190,7 +204,10 @@ export function registerTreeTools(server, { api, notifyMutation }) {
       );
     });
 
-    const spec = done.spec || null;
+    const spec = done.spec;
+    if (!spec || !Number.isSafeInteger(spec.seed) || spec.seed < 0) {
+      throw new TreeOutputError('The generator did not return a resolved TreeSpec.');
+    }
     const stats = done.stats?.tool || null;
 
     if (!save) {
@@ -204,9 +221,16 @@ export function registerTreeTools(server, { api, notifyMutation }) {
     }
 
     await reportProgress(92, 100, 'Saving tree');
-    const buffer = Buffer.from(done.mesh_b64, 'base64');
+    const buffer = typeof done.mesh_b64 === 'string' ? Buffer.from(done.mesh_b64, 'base64') : null;
+    if (!buffer || buffer.length < 20 || buffer.toString('ascii', 0, 4) !== 'glTF' ||
+        buffer.readUInt32LE(4) !== 2 || buffer.readUInt32LE(8) !== buffer.length) {
+      throw new TreeOutputError('The generator did not return a valid GLB.');
+    }
     const assetName = name || `${spec?.name || 'Tree'} ${spec?.seed ?? ''}`.trim();
     const savedAsset = await saveTreeAsset(api, { projectId, buffer, name: assetName, spec, stats });
+    if (!Number.isSafeInteger(savedAsset?.id) || savedAsset.id < 1) {
+      throw new TreeOutputError('Studio did not return the saved tree asset ID.');
+    }
 
     if (projectId) notifyMutation(projectId);
     await reportProgress(100, 100, 'Done');
