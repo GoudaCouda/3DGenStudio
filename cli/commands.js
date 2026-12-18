@@ -1,21 +1,11 @@
 import { StudioError } from './studio.js'
 import { projectCommands } from './project-operations.js'
+import { assetCommands } from './asset-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 })
-const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
-const assetIdentity = ({ id, type }) => ({ id, type })
-
-function libraryItem(item) {
-  if (typeof item?.id !== 'string' || !Number.isSafeInteger(item.assetId) || item.assetId < 1) {
-    throw new StudioError('INVALID_RESPONSE', 'GET /api/assets/library')
-  }
-  const { id, assetId, name } = item
-  return typeof name === 'string' ? { id, assetId, name } : { id, assetId }
-}
-
 function command(inputSchema, outputFields, run, outputFormats = ['json']) {
   return { inputSchema, outputFields, outputFormats, mutates: false, run }
 }
@@ -27,16 +17,7 @@ export const commands = {
   ...projectCommands,
   'projects.summary': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name', 'assets'], async (studio, { id }) =>
     studio.projects.summary(id)),
-  'assets.list': command(
-    inputSchema({ projectId: idSchema, includeChildren: { type: 'boolean' } }, ['projectId']),
-    ['id', 'type'],
-    async (studio, input) => (await studio.assets.list(input)).map(assetIdentity),
-    ['json', 'ndjson'],
-  ),
-  'assets.library': command(inputSchema(), libraryCollections, async studio => {
-    const library = await studio.assets.listLibrary()
-    return Object.fromEntries(libraryCollections.map(key => [key, library[key].map(libraryItem)]))
-  }),
+  ...assetCommands,
 }
 
 function invalidArgument() {

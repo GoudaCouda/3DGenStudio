@@ -82,6 +82,19 @@ function resolveViewTarget(asset) {
   return null;
 }
 
+export function validateTagMode({ add, remove, tags }) {
+  const isReplacing = tags !== undefined;
+  const isPatching = add !== undefined || remove !== undefined;
+
+  if (isReplacing && isPatching) {
+    throw new Error('Pass either tags (replace the whole set) or add/remove (edit in place), not both.');
+  }
+  if (!isReplacing && !isPatching) {
+    throw new Error('Pass add, remove, or tags.');
+  }
+  return isReplacing;
+}
+
 export function registerAssetTools(server, { api, notifyMutation }) {
   server.registerTool('list_assets', {
     title: 'List project assets',
@@ -392,15 +405,7 @@ export function registerAssetTools(server, { api, notifyMutation }) {
       tags: z.array(z.string()).optional().describe('Replace the asset\'s entire tag set with this list. Cannot be combined with add/remove.')
     }
   }, toolHandler(async ({ assetId, add, remove, tags }) => {
-    const isReplacing = tags !== undefined;
-    const isPatching = add !== undefined || remove !== undefined;
-
-    if (isReplacing && isPatching) {
-      throw new Error('Pass either tags (replace the whole set) or add/remove (edit in place), not both.');
-    }
-    if (!isReplacing && !isPatching) {
-      throw new Error('Pass add, remove, or tags.');
-    }
+    const isReplacing = validateTagMode({ add, remove, tags });
 
     const result = isReplacing
       ? await api.apiJson('PUT', `/assets/${assetId}/tags`, { body: { tags } })

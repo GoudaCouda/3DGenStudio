@@ -85,7 +85,8 @@ test('help and schema are offline', async t => {
     version: 1,
     commands: ['status', 'projects.list', 'projects.get', 'projects.create', 'projects.update',
       'projects.delete', 'projects.export', 'projects.import', 'settings.get', 'settings.update',
-      'system.stats', 'projects.summary', 'assets.list', 'assets.library'],
+      'system.stats', 'projects.summary', 'assets.list', 'assets.library',
+      'assets.tags', 'assets.tag', 'assets.find-by-tags'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',
@@ -313,5 +314,34 @@ test('project operation schemas expose shared inputs and mutation safety offline
   assert.equal(schemas['projects.delete'].inputSchema.properties.deleteAssets.default, false)
   assert.ok(!Object.hasOwn(schemas['projects.delete'].inputSchema.properties, 'confirm'))
   assert.match(schemas['projects.delete'].description, /--confirm/)
+  assert.deepEqual(requests, [])
+})
+
+test('asset tag mutation validates dry runs before discovery and shared schemas expose modes', async t => {
+  const { run, requests } = await studio(t)
+  const described = await cli(['schema', 'assets.tag'])
+  assert.equal(described.code, 0, described.stderr)
+  const schema = JSON.parse(described.stdout)
+  assert.equal(schema.mutates, true)
+  assert.equal(schema.destructive, false)
+  assert.deepEqual(schema.inputSchema.required, ['assetId'])
+  assert.equal(schema.inputSchema.additionalProperties, false)
+  assert.deepEqual(Object.keys(schema.inputSchema.properties), ['assetId', 'add', 'remove', 'tags'])
+  success(await run(['assets', 'tag', '--dry-run', '--json', '{"assetId":7,"tags":[]}']), {
+    operation: 'assets.tag', validated: true, mutates: true, destructive: false,
+    sideEffect: 'Update asset tags', backendChecks: 'unverified',
+  })
+  for (const [command, input] of [
+    ['tag', { assetId: 7, tags: [], add: [] }],
+    ['tag', { assetId: 7 }],
+    ['list', { projectId: 7, detail: 'anything' }],
+    ['library', { limit: 201 }],
+    ['library', { offset: -1 }],
+    ['find-by-tags', { tags: [], projectId: 7 }],
+    ['tags', { assetId: 0 }],
+  ]) {
+    const flags = command === 'tag' ? ['--dry-run'] : []
+    failure(await run(['assets', command, '--json', JSON.stringify(input), ...flags]), 1, 'INVALID_ARGUMENT')
+  }
   assert.deepEqual(requests, [])
 })
