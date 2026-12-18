@@ -155,7 +155,7 @@ async function main() {
 }
 
 function errorExitCode(error) {
-  if (['INVALID_ARGUMENT', 'ACCESS_DENIED', 'NOT_FOUND', 'ABORTED'].includes(error.code)) return 1
+  if (['INVALID_ARGUMENT', 'ACCESS_DENIED', 'NOT_FOUND', 'ABORTED', 'WORKFLOW_FAILED'].includes(error.code)) return 1
   if (error.code === 'HTTP_ERROR' && error.status !== 408 && error.status !== 429 && error.status < 500) return 1
   return 2
 }
@@ -168,7 +168,7 @@ try {
   await main()
 } catch (error) {
   const details = error instanceof StudioError
-    ? { code: error.code, operation: error.operation, message: error.message, status: error.status }
+    ? { code: error.code, operation: error.operation, message: error.message, status: error.status, promptId: error.promptId }
     : { code: 'INTERNAL_ERROR', operation: 'cli', message: 'Studio CLI failed' }
   process.exitCode = errorExitCode(details)
   try {

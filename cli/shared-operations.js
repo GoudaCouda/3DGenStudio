@@ -53,13 +53,15 @@ function validateAssetPath(filePath) {
   }
 }
 
-// Buffer the body within its deadline before giving it to the existing client.
+// Buffer ordinary bodies within their deadline. Progress streams are consumed
+// by the existing subscriber, which closes them when the operation finishes.
 export function createCliApi(origin) {
   const selectedOrigin = new URL(origin).origin
   return createApiClient(selectedOrigin, {
     validateAssetPath,
     fetch: async (input, init = {}) => {
       const binary = typeof input === 'string' && input.startsWith(selectedOrigin + '/assets/')
+      const eventStream = new Headers(init.headers).get('accept') === 'text/event-stream'
       const url = new URL(input)
       const method = init.method ?? 'GET'
       if (url.origin !== selectedOrigin || url.username || url.password ||
@@ -73,6 +75,7 @@ export function createCliApi(origin) {
       const cancel = () => controller.abort()
       signal?.addEventListener('abort', cancel, { once: true })
       let timedOut = false
+      let streaming = false
       const expire = () => {
         timedOut = true
         controller.abort()
@@ -86,6 +89,14 @@ export function createCliApi(origin) {
           const code = status === 401 || status === 403 ? 'ACCESS_DENIED'
             : status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR'
           throw new StudioError(code, operation, status)
+        }
+        if (eventStream) {
+          if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+            void response.body?.cancel().catch(() => {})
+            throw new StudioError('INVALID_RESPONSE', operation)
+          }
+          streaming = true
+          return response
         }
         if (binary) {
           if (response.status === 204) throw new StudioError('INVALID_RESPONSE', operation)
@@ -105,7 +116,7 @@ export function createCliApi(origin) {
         throw new StudioError('UNREACHABLE', operation)
       } finally {
         clearTimeout(timeout)
-        signal?.removeEventListener('abort', cancel)
+        if (!streaming) signal?.removeEventListener('abort', cancel)
       }
     },
   })

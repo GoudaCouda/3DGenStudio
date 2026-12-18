@@ -170,6 +170,21 @@ links before confirming.
 
 Run `node cli/index.js schema graph.connect-nodes` or `node cli/index.js schema cards.move` for exact inputs. The `graph` group reads the graph, creates, updates, moves and deletes nodes, and connects or disconnects edges. The `cards` group lists, creates, moves and deletes Kanban cards, and lists, creates, updates and deletes card attributes. Graph and card reads require a project ID. Card commands preserve numeric IDs and string keys returned by Studio. Node, card and attribute deletions require `--confirm`. See the [graph and Kanban reference](../skills/3dgenstudio/references/graph-cards.md) for selection and wiring guidance.
 
+## ComfyUI workflows
+
+The `workflows` group lists saved workflows, inspects API-format graphs or Studio bundles, imports and updates saved workflows, and runs or checks a job. ComfyUI must be running for execution. Use `workflows list` with `{"workflowId":9}` to retrieve the inputs and outputs for the selected workflow. Default list output is compact. Use `detail:"inputs"` when changing which inputs or outputs an imported workflow exposes.
+
+```sh
+node cli/index.js schema workflows.run
+printf '%s\n' '{"workflowId":9,"projectId":12,"inputs":{"6.image":8},"timeoutSeconds":30}' | node cli/index.js workflows run --json -
+```
+
+Replace the example IDs and parameter key with values from Studio. File-valued parameters accept the numeric asset ID, including the exact edit or version, or a CLI-local absolute file path in `fileInputs`. Explicit inputs override graph wiring. You can omit file bindings already supplied by the target node's incoming connections. Connect those nodes before running. In a graph project use `nodeId` to place outputs. In Kanban use the selected card's `cardId`.
+
+Use `--dry-run` for local validation without queueing. Saved workflow compatibility, server-side file access and service availability are checked during execution. Inspection and import accept one source, either `workflowJson` or an absolute local `.json` or `.3dgw` file. Import uses the selected outputs or the bundle's configuration.
+
+If the wait expires, the run returns `status:"running"` and a `promptId`. A lost queue response or progress stream can also carry a `promptId` in the error object on stderr. Query `workflows status` with `{"promptId":"<returned-id>"}` on the same Studio origin. Supply the original `tags` if they still need applying. A missing or expired server snapshot returns `unknown`. Check project assets and graph placement before requeueing. A status call can fetch results and apply tags but does not replay graph placement. The server's saved asset links and parent relationships can still be inspected. If generation completed but placement could not be confirmed, the run returns its assets with a warning.
+
 ## Control output size
 
 ```sh

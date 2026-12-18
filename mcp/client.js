@@ -117,7 +117,7 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
       throw new Error(`SSE /api${apiPath} ended unexpectedly`);
     })().catch(err => {
       if (!controller.signal.aborted) onEnd?.(err);
-    });
+    }).finally(() => controller.abort());
     return { close: () => controller.abort() };
   }
 

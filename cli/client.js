@@ -7,6 +7,8 @@ const messages = {
   TIMEOUT: 'The Studio request timed out',
   UNREACHABLE: 'Could not reach Studio',
   ABORTED: 'The Studio request was cancelled',
+  WORKFLOW_FAILED: 'Studio reported that the workflow failed',
+  WORKFLOW_UNKNOWN: 'The workflow outcome is unknown. Check its prompt ID before retrying',
 }
 
 export class StudioError extends Error {

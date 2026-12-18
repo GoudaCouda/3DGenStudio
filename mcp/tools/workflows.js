@@ -8,6 +8,7 @@ import { applyAssetTags, tagsInput } from '../assetTags.js';
 
 const FILE_PARAM_TYPES = ['image', 'mesh', 'video'];
 const SCALAR_EXAMPLES = { string: '"a red robot"', number: '42', boolean: 'true' };
+export class WorkflowInputError extends Error {}
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -219,7 +220,7 @@ function normalizeWorkflowInputs({ inputs, fileInputs, workflowDef }) {
   }
 
   if (problems.length > 0) {
-    throw new Error([
+    throw new WorkflowInputError([
       `Invalid run_workflow inputs for "${workflowDef.name}" (workflow ${workflowDef.id}):`,
       ...problems.map(problem => `  - ${problem}`),
       'inputs is a FLAT map of parameter id -> bare value, e.g. {"6.text": "a red robot", "7.noise_seed": 42}.',
@@ -308,7 +309,7 @@ const WORKFLOW_PROJECTIONS = {
   inputs: workflowWithCandidates
 };
 
-async function resolveWorkflowJson({ workflowJson, filePath }) {
+export async function resolveWorkflowJson({ workflowJson, filePath }) {
   if (workflowJson !== undefined && workflowJson !== null) {
     return typeof workflowJson === 'string' ? JSON.parse(workflowJson) : workflowJson;
   }
@@ -523,6 +524,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
       persistProcessingCard,
       persistGeneratedAssets,
       timeoutSeconds,
+      onSubmitting: () => extra?.onWorkflowSubmitting?.(promptId),
       onQueued: () => reportProgress(0, 100, 'Workflow queued in ComfyUI'),
       onProgress: payload => {
         const percent = Number(payload?.progressPercent);
@@ -546,6 +548,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
 
     await reportProgress(100, 100, 'Workflow completed');
     const { assets } = outcome;
+    extra?.onWorkflowCompleted?.({ promptId, assets });
 
     // Graph projects: display the results on the target node (mirrors what
     // the GraphPage does after a run — without this the assets exist but no
@@ -578,17 +581,21 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
       promptId: z.string().min(1),
       tags: tagsInput
     }
-  }, toolHandler(async ({ promptId, tags }) => {
+  }, toolHandler(async ({ promptId, tags }, extra) => {
     // The single-job stream replays the latest snapshot immediately on
     // connect; grab it and close. No snapshot within 3s means the server no
     // longer tracks this prompt (finished >60s ago, or never existed).
-    const snapshot = await new Promise(resolve => {
+    const snapshot = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { subscription.close(); resolve(null); }, 3000);
       const subscription = api.subscribeSse(`/comfyui/workflows/progress/${encodeURIComponent(promptId)}`, payload => {
         clearTimeout(timer);
         subscription.close();
         resolve(payload);
-      }, { onEnd: () => { clearTimeout(timer); resolve(null); } });
+      }, { onEnd: error => {
+        clearTimeout(timer);
+        if (extra?.reportWorkflowStatusError?.(error)) reject(error);
+        else resolve(null);
+      } });
     });
 
     if (!snapshot) {

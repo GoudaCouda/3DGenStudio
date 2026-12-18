@@ -92,7 +92,8 @@ test('help and schema are offline', async t => {
       'graph.get', 'graph.create-node', 'graph.update-node', 'graph.move-node', 'graph.delete-node',
       'graph.connect-nodes', 'graph.disconnect-nodes', 'cards.list', 'cards.create', 'cards.move',
       'cards.delete', 'cards.list-attributes', 'cards.create-attribute', 'cards.update-attribute',
-      'cards.delete-attribute'],
+      'cards.delete-attribute', 'workflows.list', 'workflows.inspect', 'workflows.import',
+      'workflows.update', 'workflows.run', 'workflows.status'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

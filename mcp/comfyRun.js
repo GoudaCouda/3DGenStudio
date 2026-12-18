@@ -46,6 +46,7 @@ export async function executeComfyRun(api, {
   persistGeneratedAssets,
   timeoutSeconds = 600,
   subscribe,
+  onSubmitting,
   onQueued,
   onProgress
 } = {}) {
@@ -59,7 +60,11 @@ export async function executeComfyRun(api, {
     }
     onProgress?.(payload);
   };
-  const onEnd = err => resolveTerminal({ status: 'error', detail: `Progress stream ended unexpectedly: ${err?.message || err}` });
+  const onEnd = err => resolveTerminal({
+    status: 'error',
+    detail: `Progress stream ended unexpectedly: ${err?.message || err}`,
+    progressError: err
+  });
   const subscription = subscribe
     ? subscribe(promptId, onData, { onEnd })
     : api.subscribeSse(`/comfyui/workflows/progress/${promptId}`, onData, { onEnd });
@@ -95,6 +100,7 @@ export async function executeComfyRun(api, {
     }
     form.append('inputValues', JSON.stringify(inputValues));
 
+    await onSubmitting?.();
     await api.apiForm('POST', '/comfyui/workflows/run', form);
     await onQueued?.();
 
@@ -113,7 +119,9 @@ export async function executeComfyRun(api, {
       throw cancelled;
     }
     if (outcome.status === 'error') {
-      throw new Error(outcome.detail || outcome.error || 'ComfyUI workflow failed');
+      const error = new Error(outcome.detail || outcome.error || 'ComfyUI workflow failed');
+      error.workflowStatus = outcome.progressError ? 'unknown' : 'failed';
+      throw error;
     }
 
     const result = outcome.result;

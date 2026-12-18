@@ -2,6 +2,7 @@ import { StudioError } from './studio.js'
 import { projectCommands } from './project-operations.js'
 import { assetCommands } from './asset-operations.js'
 import { boardCommands } from './board-operations.js'
+import { workflowCommands } from './workflow-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -20,6 +21,7 @@ export const commands = {
     studio.projects.summary(id)),
   ...assetCommands,
   ...boardCommands,
+  ...workflowCommands,
 }
 
 function invalidArgument() {
