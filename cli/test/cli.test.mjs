@@ -83,9 +83,9 @@ test('help and schema are offline', async t => {
   }
   success(await cli(['schema'], undefined, undefined, { envOrigin: origin }), {
     version: 1,
-    commands: ['status', 'projects.list', 'projects.get', 'projects.summary', 'assets.list', 'assets.library',
-      'projects.create', 'projects.update', 'projects.delete', 'projects.export', 'projects.import',
-      'settings.get', 'settings.update', 'system.stats'],
+    commands: ['status', 'projects.list', 'projects.get', 'projects.create', 'projects.update',
+      'projects.delete', 'projects.export', 'projects.import', 'settings.get', 'settings.update',
+      'system.stats', 'projects.summary', 'assets.list', 'assets.library'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

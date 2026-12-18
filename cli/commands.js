@@ -24,8 +24,7 @@ export const commands = {
   status: command(inputSchema(), ['origin', 'mode', 'version'], async ({ origin, mode, version }) => ({
     origin, mode, version,
   })),
-  'projects.list': projectCommands['projects.list'],
-  'projects.get': projectCommands['projects.get'],
+  ...projectCommands,
   'projects.summary': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name', 'assets'], async (studio, { id }) =>
     studio.projects.summary(id)),
   'assets.list': command(
@@ -38,14 +37,6 @@ export const commands = {
     const library = await studio.assets.listLibrary()
     return Object.fromEntries(libraryCollections.map(key => [key, library[key].map(libraryItem)]))
   }),
-  'projects.create': projectCommands['projects.create'],
-  'projects.update': projectCommands['projects.update'],
-  'projects.delete': projectCommands['projects.delete'],
-  'projects.export': projectCommands['projects.export'],
-  'projects.import': projectCommands['projects.import'],
-  'settings.get': projectCommands['settings.get'],
-  'settings.update': projectCommands['settings.update'],
-  'system.stats': projectCommands['system.stats'],
 }
 
 function invalidArgument() {

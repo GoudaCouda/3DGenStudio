@@ -65,7 +65,7 @@ function shared(name, options = {}) {
     outputFields: options.outputFields ?? [],
     outputFormats: options.outputFormats ?? ['json'],
     mutates, destructive,
-    description: destructive ? definition.description.replace('Set confirm=true to proceed.', 'Pass --confirm to proceed.') : definition.description,
+    description: options.description ?? definition.description,
     sideEffect: options.sideEffect,
     validate,
     async run(studio, input) {
@@ -92,10 +92,16 @@ export const projectCommands = {
   'projects.get': shared('get_project', { outputFields: ['id', 'name'] }),
   'projects.create': shared('create_project', { sideEffect: 'Create a project' }),
   'projects.update': shared('update_project', { sideEffect: 'Update the project' }),
-  'projects.delete': shared('delete_project', { sideEffect: 'Delete the project and optionally its asset files' }),
+  'projects.delete': shared('delete_project', {
+    description: 'Permanently delete a project. Pass --confirm to execute. With deleteAssets=true, also delete its asset files.',
+    sideEffect: 'Delete the project and optionally its asset files',
+  }),
   'projects.export': shared('export_project', { sideEffect: 'Write a project bundle and asset files' }),
   'projects.import': shared('import_project', { sideEffect: 'Create a project from a bundle' }),
   'settings.get': shared('get_settings'),
-  'settings.update': shared('update_settings', { sideEffect: 'Merge changes into Studio settings' }),
+  'settings.update': shared('update_settings', {
+    description: 'Deep-merge a partial settings object and return the merged settings with secrets redacted. Credential fields are refused. Set credentials in the Studio Settings dialog.',
+    sideEffect: 'Merge changes into Studio settings',
+  }),
   'system.stats': shared('get_system_stats'),
 }
