@@ -31,15 +31,39 @@ export function operationSchema(operation) {
   return z.toJSONSchema(operation.schema, { io: 'input' })
 }
 
-// The initial CLI operation groups use only JSON requests and responses. Read the
-// whole body within the deadline before giving it to the existing API client.
+// Validate the storage identifier before a URL can normalize its segments.
+function validateAssetPath(filePath) {
+  const invalid = () => new StudioError('INVALID_ARGUMENT', 'GET /assets')
+  if (typeof filePath !== 'string' || !filePath || filePath.startsWith('//') ||
+      /^[\s/]*[a-z][a-z0-9+.-]*:/i.test(filePath)) {
+    throw invalid()
+  }
+  for (const segment of filePath.replace(/^\//, '').split('/')) {
+    let decoded = segment
+    for (;;) {
+      if (!decoded || decoded === '.' || decoded === '..' ||
+          /[\\/?:#\x00-\x1f\x7f]/.test(decoded)) throw invalid()
+      if (!/%[0-9a-f]{2}/i.test(decoded)) break
+      try {
+        decoded = decodeURIComponent(decoded)
+      } catch {
+        throw invalid()
+      }
+    }
+  }
+}
+
+// Buffer the body within its deadline before giving it to the existing client.
 export function createCliApi(origin) {
   const selectedOrigin = new URL(origin).origin
   return createApiClient(selectedOrigin, {
+    validateAssetPath,
     fetch: async (input, init = {}) => {
+      const binary = typeof input === 'string' && input.startsWith(selectedOrigin + '/assets/')
       const url = new URL(input)
       const method = init.method ?? 'GET'
-      if (url.origin !== selectedOrigin || url.username || url.password) {
+      if (url.origin !== selectedOrigin || url.username || url.password ||
+          (binary && !url.pathname.startsWith('/assets/'))) {
         throw new StudioError('INVALID_ARGUMENT', method)
       }
       const operation = method + ' ' + url.pathname
@@ -49,10 +73,11 @@ export function createCliApi(origin) {
       const cancel = () => controller.abort()
       signal?.addEventListener('abort', cancel, { once: true })
       let timedOut = false
-      const timeout = setTimeout(() => {
+      const expire = () => {
         timedOut = true
         controller.abort()
-      }, method === 'GET' || method === 'HEAD' ? 5000 : 60000)
+      }
+      let timeout = setTimeout(expire, method === 'GET' || method === 'HEAD' ? 5000 : 60000)
       try {
         const response = await globalThis.fetch(url, { ...init, signal: controller.signal, redirect: 'manual' })
         if (!response.ok) {
@@ -61,6 +86,13 @@ export function createCliApi(origin) {
           const code = status === 401 || status === 403 ? 'ACCESS_DENIED'
             : status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR'
           throw new StudioError(code, operation, status)
+        }
+        if (binary) {
+          if (response.status === 204) throw new StudioError('INVALID_RESPONSE', operation)
+          clearTimeout(timeout)
+          timeout = setTimeout(expire, 60000)
+          const bytes = await response.arrayBuffer()
+          return { status: response.status, ok: true, arrayBuffer: async () => bytes }
         }
         if (response.status === 204) return response
         const data = await response.json()

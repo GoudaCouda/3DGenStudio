@@ -6,7 +6,7 @@
 // the existing route handlers unchanged, so the MCP layer stays a thin shell.
 import { Buffer } from 'node:buffer';
 
-export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch } = {}) {
+export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, validateAssetPath = () => {} } = {}) {
   const base = String(baseUrl || 'http://127.0.0.1:3001').replace(/\/+$/, '');
 
   async function parseJsonResponse(res, fallbackMessage) {
@@ -32,8 +32,8 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch }
     return parseJsonResponse(res, `${method} /api${apiPath} failed`);
   }
 
-  async function apiForm(method, apiPath, formData) {
-    const res = await fetchImpl(`${base}/api${apiPath}`, { method, body: formData });
+  async function apiForm(method, apiPath, formData, { signal } = {}) {
+    const res = await fetchImpl(`${base}/api${apiPath}`, { method, body: formData, ...(signal ? { signal } : {}) });
     return parseJsonResponse(res, `${method} /api${apiPath} failed`);
   }
 
@@ -130,8 +130,10 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch }
   }
 
   // Download a stored asset file as a Buffer.
-  async function fetchAssetBuffer(filePath) {
-    const res = await fetchImpl(assetUrl(filePath));
+  async function fetchAssetBuffer(filePath, { signal } = {}) {
+    validateAssetPath(filePath);
+    const url = assetUrl(filePath);
+    const res = await (signal ? fetchImpl(url, { signal }) : fetchImpl(url));
     if (!res.ok) throw new Error(`Failed to read asset file "${filePath}" (HTTP ${res.status})`);
     return Buffer.from(await res.arrayBuffer());
   }
