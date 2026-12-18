@@ -86,7 +86,9 @@ test('help and schema are offline', async t => {
     commands: ['status', 'projects.list', 'projects.get', 'projects.create', 'projects.update',
       'projects.delete', 'projects.export', 'projects.import', 'settings.get', 'settings.update',
       'system.stats', 'projects.summary', 'assets.list', 'assets.library',
-      'assets.tags', 'assets.tag', 'assets.find-by-tags'],
+      'assets.tags', 'assets.tag', 'assets.find-by-tags', 'assets.upload', 'assets.link',
+      'assets.unlink', 'assets.download', 'assets.delete', 'assets.import-library',
+      'assets.rename-library', 'assets.delete-library', 'assets.view'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',
@@ -342,6 +344,26 @@ test('asset tag mutation validates dry runs before discovery and shared schemas 
   ]) {
     const flags = command === 'tag' ? ['--dry-run'] : []
     failure(await run(['assets', command, '--json', JSON.stringify(input), ...flags]), 1, 'INVALID_ARGUMENT')
+  }
+  assert.deepEqual(requests, [])
+})
+test('asset mutation dry runs and confirmations are offline', async t => {
+  const { origin, requests, run } = await studio(t)
+  const args = [
+    ['assets', 'download', { projectId: 1, assetId: 2, folder: 'C:/exports' }],
+    ['assets', 'view', { projectId: 1, assetId: 2 }],
+    ['assets', 'unlink', { projectId: 1, assetId: 2 }],
+    ['assets', 'delete', { assetId: 2 }],
+    ['assets', 'delete-library', { kind: 'version', filePath: 'data/assets/meshes/v1.glb', force: true }],
+  ]
+  for (const [group, command, input] of args) {
+    const dry = await run([group, command, '--json', JSON.stringify(input), '--dry-run'])
+    assert.equal(dry.code, 0, dry.stderr)
+    assert.equal(JSON.parse(dry.stdout).validated, true)
+    if (command.startsWith('delete')) {
+      failure(await run([group, command, '--json', JSON.stringify(input)]), 1, 'INVALID_ARGUMENT')
+      failure(await run([group, command, '--json', JSON.stringify({ ...input, confirm: true })]), 1, 'INVALID_ARGUMENT')
+    }
   }
   assert.deepEqual(requests, [])
 })

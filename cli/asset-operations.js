@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { absoluteFolder, localFileName, localSource, storageReference } from './asset-paths.js'
 import { z } from 'zod'
 import { registerAssetTools, validateTagMode } from '../mcp/tools/assets.js'
 import { collectOperations, parseOperationInput, operationSchema, createCliApi } from './shared-operations.js'
@@ -17,7 +21,7 @@ function libraryItem(item) {
 
 export function sharedAssetCommand(name, options = {}) {
   const definition = definitions[name]
-  const mutates = definition.annotations?.readOnlyHint !== true
+  const mutates = options.mutates ?? (definition.annotations?.readOnlyHint !== true)
   const destructive = definition.annotations?.destructiveHint === true
   let schema = definition.schema
   for (const key of ['projectId', 'assetId']) {
@@ -27,10 +31,12 @@ export function sharedAssetCommand(name, options = {}) {
     const positiveId = (optional ? original.unwrap() : original).min(1).max(Number.MAX_SAFE_INTEGER)
     schema = schema.extend({ [key]: optional ? positiveId.optional().describe(original.description) : positiveId })
   }
+  if (destructive) schema = schema.omit({ confirm: true })
   if (options.schema) schema = options.schema(schema)
   const validate = (input, flags) => {
     try {
       const validated = parseOperationInput({ ...definition, schema }, input)
+      if (destructive && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
       options.validate?.(validated, flags)
       return validated
     } catch {
@@ -48,11 +54,38 @@ export function sharedAssetCommand(name, options = {}) {
     async run(studio, input) {
       const execute = async (rawInput) => {
         const operation = collectOperations(registerAssetTools, createCliApi(studio.origin))[name]
-        return operation.operation(parseOperationInput(operation, rawInput))
+        return operation.operation(parseOperationInput(operation, destructive ? { ...rawInput, confirm: true } : rawInput))
       }
       return options.run ? options.run(studio, input, execute) : execute(input)
     },
   }
+}
+
+function validateLibraryReference({ kind, type, filename, filePath, name }) {
+  if (kind === 'asset' ? !type || !filename : !filePath) {
+    throw new StudioError('INVALID_ARGUMENT', 'cli')
+  }
+  if (filename !== undefined) storageReference(filename)
+  if (filePath !== undefined) storageReference(filePath)
+  if (name !== undefined && !name.trim()) throw new StudioError('INVALID_ARGUMENT', 'cli')
+}
+
+const previewExtensions = new Map([
+  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'],
+])
+
+async function writePreview({ image, text }) {
+  const extension = previewExtensions.get(image.mimeType)
+  if (!extension) throw new StudioError('INVALID_RESPONSE', 'assets.view')
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-preview-'))
+  const file = path.join(folder, 'preview.' + extension)
+  try {
+    await fs.writeFile(file, Buffer.from(image.data, 'base64'), { flag: 'wx' })
+  } catch (error) {
+    await fs.rm(folder, { recursive: true, force: true }).catch(() => {})
+    throw error
+  }
+  return { path: file, mimeType: image.mimeType, description: text }
 }
 
 export const assetCommands = {
@@ -80,4 +113,51 @@ export const assetCommands = {
     validate: validateTagMode, outputFields: ['assetId', 'tags'], sideEffect: 'Update asset tags',
   }),
   'assets.find-by-tags': sharedAssetCommand('find_assets_by_tags', { outputFields: ['count', 'assets'] }),
+  'assets.upload': sharedAssetCommand('upload_asset', {
+    validate: ({ filePath }) => localSource(filePath),
+    outputFields: ['id', 'type', 'name', 'filename', 'url'], sideEffect: 'Upload a file into a project',
+  }),
+  'assets.link': sharedAssetCommand('link_asset', {
+    validate({ assetId, filename }) {
+      if (assetId === undefined && filename === undefined) throw new StudioError('INVALID_ARGUMENT', 'cli')
+      if (filename !== undefined) storageReference(filename)
+    },
+    outputFields: ['id', 'type', 'name', 'filename', 'url'], sideEffect: 'Link an existing asset to a project',
+  }),
+  'assets.unlink': sharedAssetCommand('unlink_asset', {
+    sideEffect: 'Remove the link between a project and an asset',
+  }),
+  'assets.download': sharedAssetCommand('download_asset', {
+    mutates: true, sideEffect: 'Export the asset to a folder on the Studio host',
+    validate({ folder, fileName }) {
+      absoluteFolder(folder)
+      if (fileName !== undefined) localFileName(fileName)
+    },
+    outputFields: ['folder', 'written', 'sizeBytes', 'asset'],
+  }),
+  'assets.delete': sharedAssetCommand('delete_asset', {
+    description: 'Permanently delete an asset. Pass --confirm to execute.',
+    sideEffect: 'Permanently delete the asset', outputFields: ['deleted', 'assetId'],
+  }),
+  'assets.import-library': sharedAssetCommand('import_library_assets', {
+    validate: ({ filePaths }) => filePaths.forEach(localSource),
+    sideEffect: 'Import local files into the global asset library',
+  }),
+  'assets.rename-library': sharedAssetCommand('rename_library_asset', {
+    validate: validateLibraryReference, sideEffect: 'Rename the library asset',
+  }),
+  'assets.delete-library': sharedAssetCommand('delete_library_asset', {
+    description: 'Permanently delete a library asset, edit or version. Pass --confirm to execute. With force=true, also unlink it from projects.',
+    validate: validateLibraryReference,
+    sideEffect: 'Permanently delete the library entry and optionally unlink it from projects',
+    outputFields: ['deleted', 'kind', 'filename', 'filePath'],
+  }),
+  'assets.view': sharedAssetCommand('view_asset', {
+    mutates: true, sideEffect: 'Write a preview image to a unique temporary file',
+    description: 'Save an asset preview image locally and return its path, MIME type and description.',
+    outputFields: ['path', 'mimeType', 'description'],
+    async run(studio, input, execute) {
+      return writePreview(await execute(input))
+    },
+  }),
 }

@@ -1,4 +1,4 @@
-import path from 'node:path'
+import { absoluteFolder } from './asset-paths.js'
 import { z } from 'zod'
 import { registerProjectTools, projectUpdates } from '../mcp/tools/projects.js'
 import { registerSettingsTools, validateSettingsUpdate } from '../mcp/tools/settings.js'
@@ -20,21 +20,6 @@ function invalid() {
   throw new StudioError('INVALID_ARGUMENT', 'cli')
 }
 
-function bundleFolder(folder) {
-  // The folder is interpreted by the selected Studio host. Support absolute
-  // Windows and POSIX paths without traversal.
-  if (/[\x00-\x1f\x7f]/.test(folder) || folder !== folder.trim()) invalid()
-  const networkRoot = /^[\\/]{2}/.test(folder)
-  if (networkRoot && !/^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/.test(folder)) invalid()
-  const style = networkRoot || /^[a-z]:[\\/]/i.test(folder) ? path.win32 : path.posix
-  if (!style.isAbsolute(folder) || folder.split(/[\\/]/).some(part => part === '.' || part === '..')) invalid()
-  if (style === path.win32 && (
-    /[<>:"|?*]/.test(folder.slice(2)) ||
-    folder.split(/[\\/]/).some(part => /[. ]$/.test(part) ||
-      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))
-  )) invalid()
-}
-
 function shared(name, options = {}) {
   const definition = definitions[name]
   const mutates = definition.annotations?.readOnlyHint !== true
@@ -53,7 +38,7 @@ function shared(name, options = {}) {
         projectUpdates(updates)
       }
       if (name === 'update_settings') validateSettingsUpdate(validated.settings)
-      if (Object.hasOwn(validated, 'folder')) bundleFolder(validated.folder)
+      if (Object.hasOwn(validated, 'folder')) absoluteFolder(validated.folder)
       if (destructive && !flags.confirm && !flags.dryRun) invalid()
     } catch {
       invalid()
