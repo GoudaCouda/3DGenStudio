@@ -239,102 +239,86 @@ export function registerAssetTools(server, { api, notifyMutation }) {
           + 'over a grey checkerboard so the shape of the alpha is visible; "off" leaves it flat.')
     },
     annotations: { readOnlyHint: true }
-  }, async ({ projectId, assetId, maxWidth, alpha } = {}) => {
-    try {
-      const asset = await findProjectAsset(api, projectId, assetId);
-      const target = resolveViewTarget(asset);
-      if (!target) {
-        return {
-          isError: true,
-          content: [{
-            type: 'text',
-            text: `Asset ${assetId} ("${asset.name}", type ${asset.type}) has no viewable image or thumbnail. Use download_asset to save the file locally instead.`
-          }]
-        };
-      }
-
-      const buffer = await api.fetchAssetBuffer(target.file);
-
-      const info = {
-        id: asset.id,
-        name: asset.name,
-        type: asset.type,
-        width: asset.width || undefined,
-        height: asset.height || undefined,
-        url: api.assetUrl(asset.filename || asset.filePath)
-      };
-
-      let data = buffer.toString('base64');
-      let mimeType = target.mime;
-      const notes = [];
-
-      // SHRUNK RATHER THAN REFUSED. A sprite too big to send is the case this
-      // tool is most needed for - somebody has just made it and wants to look
-      // at it - and "use download_asset" is not an answer when the caller has
-      // no eyes on the filesystem either.
-      const wantsSmaller = data.length > MAX_VIEW_BASE64 || Number.isFinite(maxWidth);
-      const decoded = wantsSmaller ? decodePng(buffer) : null;
-
-      if (wantsSmaller && decoded) {
-        const side = Math.max(32, Math.min(2048, Math.round(maxWidth) || VIEW_PREVIEW_MAX_SIDE));
-        const small = downscaleRgba(decoded, side);
-
-        // ALPHA IS USUALLY THE QUESTION on the images this gets pointed at.
-        // Every viewer flattens a transparent PNG onto something, and black is
-        // indistinguishable from the sprite BEING black - so a matte that came
-        // out hard-edged or that clipped the soft parts looks the same as one
-        // that did not. A checkerboard shows the shape of the alpha itself.
-        const stats = alphaProfile(decoded.rgba);
-        const checker = alpha !== 'off' && stats.clear > 0.01;
-        const pixels = checker ? matteOnCheckerboard(small) : small.rgba;
-
-        data = encodePng(small.width, pixels, small.height).toString('base64');
-        mimeType = 'image/png';
-        info.shownAt = `${small.width}x${small.height}`;
-        info.alpha = {
-          clear: +(stats.clear * 100).toFixed(1),
-          soft: +(stats.soft * 100).toFixed(1),
-          solid: +(stats.solid * 100).toFixed(1),
-        };
-        notes.push(
-          `Shown at ${small.width}x${small.height} (the full image is ${decoded.width}x${decoded.height}).`
-        );
-        if (checker) {
-          // SAID OUT LOUD, or the checks read as part of the artwork - which
-          // would be a worse misreading than the one this fixes.
-          notes.push(
-            'The grey checkerboard is NOT part of the image: it is behind the transparency, '
-            + `so you can see the shape of the alpha. ${info.alpha.soft}% of pixels are `
-            + 'partly transparent - a hard-edged or cut-out matte would be close to zero.'
-          );
-        }
-      }
-
-      if (data.length > MAX_VIEW_BASE64) {
-        return {
-          isError: true,
-          content: [{
-            type: 'text',
-            text: `Asset file is too large to view inline (${(buffer.length / 1024 / 1024).toFixed(1)} MB`
-              + `${decoded ? '' : ', and it is not an 8-bit PNG this tool can resize'}). `
-              + `Use download_asset to save it locally, or open its URL: ${api.assetUrl(target.file)}`
-          }]
-        };
-      }
-
-      return {
-        content: [
-          { type: 'image', data, mimeType },
-          {
-            type: 'text',
-            text: [target.note, ...notes, JSON.stringify(info)].filter(Boolean).join('\n')
-          }
-        ]
-      };
-    } catch (err) {
-      return { isError: true, content: [{ type: 'text', text: String(err?.message || err) }] };
+  }, toolHandler(async ({ projectId, assetId, maxWidth, alpha }) => {
+    const asset = await findProjectAsset(api, projectId, assetId);
+    const target = resolveViewTarget(asset);
+    if (!target) {
+      throw new Error(`Asset ${assetId} ("${asset.name}", type ${asset.type}) has no viewable image or thumbnail. Use download_asset to save the file locally instead.`);
     }
-  });
+
+    const buffer = await api.fetchAssetBuffer(target.file);
+
+    const info = {
+      id: asset.id,
+      name: asset.name,
+      type: asset.type,
+      width: asset.width || undefined,
+      height: asset.height || undefined,
+      url: api.assetUrl(asset.filename || asset.filePath)
+    };
+
+    let data = buffer.toString('base64');
+    let mimeType = target.mime;
+    const notes = [];
+
+    // SHRUNK RATHER THAN REFUSED. A sprite too big to send is the case this
+    // tool is most needed for - somebody has just made it and wants to look
+    // at it - and "use download_asset" is not an answer when the caller has
+    // no eyes on the filesystem either.
+    const wantsSmaller = data.length > MAX_VIEW_BASE64 || Number.isFinite(maxWidth);
+    const decoded = wantsSmaller ? decodePng(buffer) : null;
+
+    if (wantsSmaller && decoded) {
+      const side = Math.max(32, Math.min(2048, Math.round(maxWidth) || VIEW_PREVIEW_MAX_SIDE));
+      const small = downscaleRgba(decoded, side);
+
+      // ALPHA IS USUALLY THE QUESTION on the images this gets pointed at.
+      // Every viewer flattens a transparent PNG onto something, and black is
+      // indistinguishable from the sprite BEING black - so a matte that came
+      // out hard-edged or that clipped the soft parts looks the same as one
+      // that did not. A checkerboard shows the shape of the alpha itself.
+      const stats = alphaProfile(decoded.rgba);
+      const checker = alpha !== 'off' && stats.clear > 0.01;
+      const pixels = checker ? matteOnCheckerboard(small) : small.rgba;
+
+      data = encodePng(small.width, pixels, small.height).toString('base64');
+      mimeType = 'image/png';
+      info.shownAt = `${small.width}x${small.height}`;
+      info.alpha = {
+        clear: +(stats.clear * 100).toFixed(1),
+        soft: +(stats.soft * 100).toFixed(1),
+        solid: +(stats.solid * 100).toFixed(1),
+      };
+      notes.push(
+        `Shown at ${small.width}x${small.height} (the full image is ${decoded.width}x${decoded.height}).`
+      );
+      if (checker) {
+        // SAID OUT LOUD, or the checks read as part of the artwork - which
+        // would be a worse misreading than the one this fixes.
+        notes.push(
+          'The grey checkerboard is NOT part of the image: it is behind the transparency, '
+          + `so you can see the shape of the alpha. ${info.alpha.soft}% of pixels are `
+          + 'partly transparent - a hard-edged or cut-out matte would be close to zero.'
+        );
+      }
+    }
+
+    if (data.length > MAX_VIEW_BASE64) {
+      throw new Error(`Asset file is too large to view inline (${(buffer.length / 1024 / 1024).toFixed(1)} MB`
+        + `${decoded ? '' : ', and it is not an 8-bit PNG this tool can resize'}). `
+        + `Use download_asset to save it locally, or open its URL: ${api.assetUrl(target.file)}`);
+    }
+
+    return {
+      image: { data, mimeType },
+      text: [target.note, ...notes, JSON.stringify(info)].filter(Boolean).join('\n')
+    };
+  }, ({ image, text }) => ({
+    content: [
+      { type: 'image', ...image },
+      { type: 'text', text }
+    ]
+  })));
 
   server.registerTool('download_asset', {
     title: 'Download asset to disk',

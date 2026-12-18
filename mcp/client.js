@@ -156,10 +156,10 @@ export function getToolOperation(handler) {
 
 // Wrap a tool implementation: resolve to a JSON text result, surface thrown
 // errors as MCP tool errors (isError) instead of protocol-level failures.
-export function toolHandler(fn) {
+export function toolHandler(fn, render = jsonResult) {
   const handler = async (args, extra) => {
     try {
-      return jsonResult(await fn(args ?? {}, extra));
+      return render(await fn(args ?? {}, extra));
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: String(err?.message || err) }] };
     }
