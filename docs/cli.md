@@ -1,6 +1,6 @@
 # Studio CLI
 
-The CLI provides project and settings operations, system statistics and asset inventory for a running 3D Gen Studio backend. It requires Node.js 20 or later and uses Studio's existing HTTP API. Run commands from the repository root. No additional dependencies or build step are needed.
+The CLI provides project and settings operations, system statistics and asset operations for a running 3D Gen Studio backend. It requires Node.js 20 or later and uses Studio's existing HTTP API. Run commands from the repository root. No additional dependencies or build step are needed.
 
 ## List and summarize projects
 
@@ -85,6 +85,86 @@ the supplied settings object and refuse credential-looking keys at any depth.
 Set credentials in Studio's Settings dialog. New broad object operations
 emit JSON without field selection. A mutation failure should be investigated
 before deciding whether another request is needed.
+
+## Find, inspect and manage assets
+
+Read the offline schemas with `node cli/index.js schema assets.<command>`. Use the
+selected project ID and the numeric asset ID returned by Studio. An edit or
+version has its own ID. Library entries have a string display `id` and a numeric
+`assetId`. Pass the numeric ID for linking, tagging and other ID-based operations.
+
+| Command | Example JSON input | Purpose |
+| --- | --- | --- |
+| `assets list` | `{"projectId":123,"includeChildren":true,"detail":"full"}` | Full records, nested edits/versions and URLs |
+| `assets library` | `{"type":"image","search":"sprite","limit":25,"offset":0}` | Search a library bucket by case-insensitive name substring |
+| `assets tags` | `{"assetId":456}` | Read one asset's tags, or omit ID for vocabulary counts |
+| `assets tag` | `{"assetId":456,"add":["sprite"],"remove":["draft"]}` | Update the selected asset's tags |
+| `assets find-by-tags` | `{"tags":["sprite","ready"],"projectId":123}` | Search by tags and optional project/type |
+| `assets upload` | `{"projectId":123,"filePath":"/absolute/sprite.png"}` | Upload a local image or mesh to the project |
+| `assets link` | `{"projectId":123,"assetId":456}` | Link the existing record to the project |
+| `assets unlink` | `{"projectId":123,"assetId":456,"cascadeChildren":false}` | Remove a project's link and associated card/node references |
+| `assets view` | `{"projectId":123,"assetId":456,"maxWidth":512,"alpha":"checker"}` | Save a local image preview |
+| `assets download` | `{"projectId":123,"assetId":456,"folder":"/absolute/output"}` | Export the original file to the Studio host |
+| `assets import-library` | `{"filePaths":["/absolute/sprite.png"]}` | Import files into the global library |
+| `assets rename-library` | `{"kind":"edit","filePath":"images/edits/sprite.png","name":"Sprite"}` | Rename a library entry |
+| `assets delete` | `{"assetId":456}` | Permanently delete the asset |
+| `assets delete-library` | `{"kind":"version","filePath":"meshes/versions/mesh.glb"}` | Permanently delete the stored library entry |
+
+Replace all sample IDs and paths with values from the selected Studio instance
+or actual filesystem. Use the existing compact inventory for ID/type pairs.
+For full records, leave off `--fields` and use JSON output to retain nested
+details such as child IDs and URLs. The unfiltered compact library returns six
+arrays. With `detail:"full"` or any filter, each selected library bucket includes
+`assets`, `total`, `offset`, `returned` and a `more` hint where applicable.
+Paging is per bucket (default 25, maximum 200). Increase the offset by the
+returned count until it reaches the matching total. The backend supplies the
+whole library and the CLI filters/paginates the response locally. Inspect `projectIds`
+for project links in the full record. The singular `projectId` may be null. If
+the links are unclear, verify against full inventories of the relevant projects.
+
+For tags, read the vocabulary before creating labels and use the exact child's
+ID when tagging a derivative. Tags are normalized by the server (trimmed,
+whitespace-collapsed, lower-cased, up to 48 characters and 50 tags per asset).
+Punctuation is retained. `add` and `remove` preserve the remaining tags. Removal
+wins when both mention the same tag. `tags` replaces the entire set (an empty
+array clears it) and cannot be combined with patching. The tag search defaults
+to all tags, supports `matchAll:false` for any tag, and returns newest-first
+hits with projects, tags and URLs.
+
+Link prefers an existing numeric asset ID; the alternative `filename` identifies
+a stored library file. Set `cascadeChildren:true` to link descendants too.
+Unlink cascades by default. Upload attaches a new asset to the selected project.
+Library import leaves files in the shared library and infers types unless
+`assetType` is supplied (brushes must be PNG). Local uploads and imports read
+absolute paths accessible to the CLI. Download writes the full original file on
+the Studio host and returns the destination, written names and number of bytes.
+Use an absolute destination folder and an optional single basename `fileName`.
+
+Stored library identifiers such as `filename` and edit/version `filePath` are
+storage-relative values from full library results. Preserve the returned value
+exactly. Root rename/delete uses `kind:"asset"`, `type` and `filename`.
+Edit rename/delete uses `kind:"edit"` and `filePath`. Version deletion uses
+`kind:"version"` and `filePath`. Rename changes the display name only. Mesh
+versions cannot be renamed.
+
+View resolves the selected project asset, including its exact edit/version, and
+returns a unique local temporary `path`, `mimeType` and text `description`.
+Open the returned image to inspect it. Mesh previews use an available thumbnail.
+Large supported PNGs are resized automatically. Specify `maxWidth` (32–2048)
+to request a preview size. Resized transparent PNGs with sufficient clear pixels
+show a grey checkerboard by default. The description supplies original alpha
+percentages (clear, soft, solid). `alpha:"off"` leaves transparency uncomposited
+when resizing. The checkerboard is a preview backdrop. Use download for original
+bytes or when previewing fails. MCP callers receive image content directly via
+`view_asset`.
+
+Use `--dry-run` on writes, including view and download, before execution.
+A dry run performs local validation without making requests or writing files.
+Permanent deletion requires `--confirm`. Library deletion defaults to
+`force:false`. If linked entries block deletion, obtaining explicit approval
+for their forced unlink and permanent removal is required before using
+`force:true` with `--confirm`. Review the exact affected entry and project
+links before confirming.
 
 ## Control output size
 
