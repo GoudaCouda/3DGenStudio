@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use the 3D Gen Studio CLI to discover a running instance, select a project by ID, and inventory its images, meshes, edits and versions.
+description: Use the 3D Gen Studio CLI to discover a running instance, select a project by ID, inventory its images, meshes, edits and versions, and manage projects and settings.
 ---
 
 # Studio project inventories
@@ -15,3 +15,9 @@ description: Use the 3D Gen Studio CLI to discover a running instance, select a 
 ## If a connection or read fails
 
 Check exit status and parse stdout only for successful operations. On failure, report the structured error code and operation from stderr and the attempted target when known. For `UNREACHABLE` or `TIMEOUT`, ask the user to start or check Studio and verify the specified target before retrying. For access denial or cancellation, stop. Consult the CLI reference for other errors. Report failed or incomplete inventory as such.
+
+
+## Project and settings operations
+
+For full project records, project creation and updates, bundle import and export,
+deletion, settings and system stats, follow the [project operations reference](references/project-operations.md).

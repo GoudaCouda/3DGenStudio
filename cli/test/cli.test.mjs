@@ -83,7 +83,9 @@ test('help and schema are offline', async t => {
   }
   success(await cli(['schema'], undefined, undefined, { envOrigin: origin }), {
     version: 1,
-    commands: ['status', 'projects.list', 'projects.get', 'projects.summary', 'assets.list', 'assets.library'],
+    commands: ['status', 'projects.list', 'projects.get', 'projects.summary', 'assets.list', 'assets.library',
+      'projects.create', 'projects.update', 'projects.delete', 'projects.export', 'projects.import',
+      'settings.get', 'settings.update', 'system.stats'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',
@@ -289,5 +291,27 @@ test('schema advertises output formats by command', async t => {
     assert.deepEqual(JSON.parse(result.stdout).outputFormats,
       ['projects.list', 'assets.list'].includes(command) ? ['json', 'ndjson'] : ['json'])
   }
+  assert.deepEqual(requests, [])
+})
+
+
+test('project operation schemas expose shared inputs and mutation safety offline', async t => {
+  const { origin, requests } = await studio(t)
+  const schemas = {}
+  for (const command of ['projects.get', 'projects.create', 'projects.update',
+    'projects.delete', 'projects.export', 'projects.import', 'settings.get',
+    'settings.update', 'system.stats']) {
+    const result = await cli(['schema', command], undefined, undefined, { envOrigin: origin })
+    assert.equal(result.code, 0, result.stderr)
+    const schema = schemas[command] = JSON.parse(result.stdout)
+    assert.equal(schema.inputSchema.additionalProperties, false)
+    assert.equal(schema.mutates, !['projects.get', 'settings.get', 'system.stats'].includes(command))
+    assert.equal(schema.destructive, command === 'projects.delete')
+  }
+  assert.deepEqual(schemas['projects.get'].inputSchema.properties.detail.enum, ['compact', 'full'])
+  assert.equal(schemas['projects.create'].inputSchema.properties.preset.default, 'graph')
+  assert.equal(schemas['projects.delete'].inputSchema.properties.deleteAssets.default, false)
+  assert.ok(!Object.hasOwn(schemas['projects.delete'].inputSchema.properties, 'confirm'))
+  assert.match(schemas['projects.delete'].description, /--confirm/)
   assert.deepEqual(requests, [])
 })

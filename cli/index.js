@@ -7,6 +7,7 @@ const maxInputBytes = 1024 * 1024
 const usage = [
   'Usage: node cli/index.js [--base-url <origin>] <command> [--json <object|->]',
   '       [--fields <comma-separated-fields>] [--output json|ndjson]',
+  '       [--dry-run] (mutations) [--confirm] (destructive operations)',
   '       node cli/index.js schema [dotted-command-name]',
   '       node cli/index.js [<command>] --help',
   '',
@@ -29,6 +30,8 @@ function parseCommandLine() {
         fields: { type: 'string' },
         output: { type: 'string' },
         help: { type: 'boolean' },
+        'dry-run': { type: 'boolean' },
+        confirm: { type: 'boolean' },
       },
       strict: true,
       allowPositionals: true,
@@ -101,9 +104,10 @@ async function main() {
   const { positionals, values } = parseCommandLine()
   const command = positionals.join('.')
   const hasOutputControls = values.fields !== undefined || values.output !== undefined
+  const hasMutationControls = values['dry-run'] !== undefined || values.confirm !== undefined
   if (positionals[0] === 'schema') {
     if (positionals.length > 2 || values['base-url'] !== undefined ||
-        values.json !== undefined || hasOutputControls) invalidArgument()
+        values.json !== undefined || hasOutputControls || hasMutationControls) invalidArgument()
     if (values.help) {
       if (positionals.length === 2) describe(positionals[1])
       await writeText(process.stdout, usage)
@@ -117,13 +121,25 @@ async function main() {
     invalidArgument()
   }
   if (values.help || positionals.length === 0) {
-    if (values.json !== undefined || hasOutputControls) invalidArgument()
+    if (values.json !== undefined || hasOutputControls || hasMutationControls) invalidArgument()
     await writeText(process.stdout, usage)
     return
   }
-  const input = await inputFrom(values.json)
-  validateInput(command, input)
+  const definition = commands[command]
+  const dryRun = values['dry-run'] === true
+  const confirm = values.confirm === true
+  if ((dryRun && !definition.mutates) || (confirm && !definition.destructive)) invalidArgument()
+  const input = validateInput(command, await inputFrom(values.json), { dryRun, confirm })
   const { output, fields } = outputOptions(command, values)
+  if (dryRun) {
+    if (fields || output !== 'json') invalidArgument()
+    await writeJson(process.stdout, {
+      operation: command, validated: true, mutates: definition.mutates,
+      destructive: definition.destructive, sideEffect: definition.sideEffect,
+      backendChecks: 'unverified',
+    })
+    return
+  }
   const studio = await Studio.connect({ baseUrl: values['base-url'] }).catch(error => {
     if (values['base-url'] !== undefined && error instanceof StudioError && error.code === 'INVALID_ARGUMENT') {
       invalidArgument()

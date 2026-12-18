@@ -38,6 +38,22 @@ function collectSecretPaths(value, trail = []) {
   return found;
 }
 
+export function validateSettingsUpdate(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new Error('settings must be an object.');
+  }
+  const secrets = collectSecretPaths(settings);
+  if (secrets.length) {
+    throw new Error(
+      `Refusing to write credential fields over MCP: ${secrets.join(', ')}. `
+      + 'Set API keys and secrets in the app\'s Settings dialog — reads are redacted here, so writing them back would destroy the stored values.'
+    );
+  }
+  if (!Object.keys(settings).length) {
+    throw new Error('Provide at least one setting to change.');
+  }
+}
+
 export function registerSettingsTools(server, { api }) {
   server.registerTool('get_settings', {
     title: 'Get settings (redacted)',
@@ -52,19 +68,7 @@ export function registerSettingsTools(server, { api }) {
       settings: z.record(z.string(), z.any()).describe('Partial settings object, deep-merged into the current settings.')
     }
   }, toolHandler(async ({ settings }) => {
-    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
-      throw new Error('settings must be an object.');
-    }
-    const secrets = collectSecretPaths(settings);
-    if (secrets.length) {
-      throw new Error(
-        `Refusing to write credential fields over MCP: ${secrets.join(', ')}. `
-        + 'Set API keys and secrets in the app\'s Settings dialog — reads are redacted here, so writing them back would destroy the stored values.'
-      );
-    }
-    if (!Object.keys(settings).length) {
-      throw new Error('Provide at least one setting to change.');
-    }
+    validateSettingsUpdate(settings);
     return redactSecrets(await api.apiJson('POST', '/settings', { body: settings }));
   }));
 

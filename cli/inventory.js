@@ -12,20 +12,28 @@ function validateList(value, isRecord, operation) {
   return value
 }
 
+export function validateProjects(value) {
+  return validateList(value, isProject, 'GET /api/projects')
+}
+
+export function validateProject(project, id) {
+  if (!isProject(project) || project.id !== id) {
+    throw new StudioError('INVALID_RESPONSE', `GET /api/projects/${id}`)
+  }
+  return project
+}
+
 export function createInventory(get) {
   const projects = {
     async list() {
-      return validateList(await get('/api/projects'), isProject, 'GET /api/projects')
+      return validateProjects(await get('/api/projects'))
     },
 
     async get(id) {
       if (!isId(id)) throw new StudioError('INVALID_ARGUMENT', 'projects.get')
       const path = `/api/projects/${id}`
       const project = await get(path)
-      if (!isProject(project) || project.id !== id) {
-        throw new StudioError('INVALID_RESPONSE', `GET ${path}`)
-      }
-      return project
+      return validateProject(project, id)
     },
 
     async summary(id) {

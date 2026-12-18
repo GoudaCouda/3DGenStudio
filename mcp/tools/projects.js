@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { toolHandler } from '../client.js';
 
+export function projectUpdates(updates) {
+  const body = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
+  if (Object.keys(body).length === 0) throw new Error('Provide at least one field to update (name, description, status).');
+  return body;
+}
+
 export function registerProjectTools(server, { api, notifyMutation }) {
   server.registerTool('list_projects', {
     title: 'List projects',
@@ -44,8 +50,7 @@ export function registerProjectTools(server, { api, notifyMutation }) {
       status: z.string().optional()
     }
   }, toolHandler(async ({ projectId, ...updates }) => {
-    const body = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) throw new Error('Provide at least one field to update (name, description, status).');
+    const body = projectUpdates(updates);
     const project = await api.apiJson('PUT', `/projects/${projectId}`, { body });
     notifyMutation(projectId);
     return project;

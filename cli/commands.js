@@ -1,11 +1,11 @@
 import { StudioError } from './studio.js'
+import { projectCommands } from './project-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 })
 const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
-const projectIdentity = ({ id, name }) => ({ id, name })
 const assetIdentity = ({ id, type }) => ({ id, type })
 
 function libraryItem(item) {
@@ -24,10 +24,8 @@ export const commands = {
   status: command(inputSchema(), ['origin', 'mode', 'version'], async ({ origin, mode, version }) => ({
     origin, mode, version,
   })),
-  'projects.list': command(inputSchema(), ['id', 'name'], async studio =>
-    (await studio.projects.list()).map(projectIdentity), ['json', 'ndjson']),
-  'projects.get': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name'], async (studio, { id }) =>
-    projectIdentity(await studio.projects.get(id))),
+  'projects.list': projectCommands['projects.list'],
+  'projects.get': projectCommands['projects.get'],
   'projects.summary': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name', 'assets'], async (studio, { id }) =>
     studio.projects.summary(id)),
   'assets.list': command(
@@ -40,14 +38,23 @@ export const commands = {
     const library = await studio.assets.listLibrary()
     return Object.fromEntries(libraryCollections.map(key => [key, library[key].map(libraryItem)]))
   }),
+  'projects.create': projectCommands['projects.create'],
+  'projects.update': projectCommands['projects.update'],
+  'projects.delete': projectCommands['projects.delete'],
+  'projects.export': projectCommands['projects.export'],
+  'projects.import': projectCommands['projects.import'],
+  'settings.get': projectCommands['settings.get'],
+  'settings.update': projectCommands['settings.update'],
+  'system.stats': projectCommands['system.stats'],
 }
 
 function invalidArgument() {
   throw new StudioError('INVALID_ARGUMENT', 'cli')
 }
 
-export function validateInput(command, value) {
+export function validateInput(command, value, flags = {}) {
   if (!Object.hasOwn(commands, command)) invalidArgument()
+  if (commands[command].validate) return commands[command].validate(value, flags)
   const { properties, required } = commands[command].inputSchema
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalidArgument()
   for (const key of required) {
@@ -63,11 +70,12 @@ export function validateInput(command, value) {
     }
     if (schema.type === 'boolean' && typeof field !== 'boolean') invalidArgument()
   }
+  return value
 }
 
 export function describe(command) {
   if (command === undefined) return { version: 1, commands: Object.keys(commands) }
   if (!Object.hasOwn(commands, command)) invalidArgument()
-  const { inputSchema, outputFields, outputFormats, mutates } = commands[command]
-  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates }
+  const { inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect } = commands[command]
+  return { version: 1, command, inputSchema, outputFields, outputFormats, mutates, destructive, description, sideEffect }
 }
