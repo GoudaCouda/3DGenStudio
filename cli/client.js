@@ -16,6 +16,10 @@ const messages = {
   FILE_EXISTS: 'The output file already exists',
   FILE_WRITE_FAILED: 'The CLI could not write the output file',
   BATCH_BUSY: 'The batch has active work. Check its status before editing or running it',
+  BACKEND_BUSY: 'A backend or startup attempt already owns the selected data directory',
+  PORT_IN_USE: 'The requested backend port is already in use',
+  BACKEND_START_FAILED: 'The headless Studio backend failed to start. Inspect its log',
+  BACKEND_NOT_OWNED: 'The selected backend was not launched by this CLI',
 }
 
 export class StudioError extends Error {

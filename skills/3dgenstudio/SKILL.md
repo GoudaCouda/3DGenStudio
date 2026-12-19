@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use when generating, editing, inspecting, rigging, animating or exporting 3D assets in 3D Gen Studio, running ComfyUI workflows, creating procedural trees, buildings or VFX, or managing Studio projects, assets and batch recipes.
+description: Use when generating, editing, inspecting, rigging, animating or exporting 3D assets in 3D Gen Studio, running ComfyUI workflows, creating procedural trees, buildings or VFX, managing Studio projects, assets and batch recipes, or starting Studio headlessly.
 ---
 
 # 3D Gen Studio
@@ -37,13 +37,13 @@ Use Studio's CLI to choose a workflow, inspect the actual inputs, execute the au
 ## Execute and verify
 
 1. Run Node.js 20 or later from the selected 3DGenStudio checkout. Discover commands with `node cli/index.js schema` and inspect one with `node cli/index.js schema <dotted-command-name>`.
-2. For commands that need Studio, run `node cli/index.js status`. Pin the resolved origin with `--base-url`. Local building graph operations and inline `vfx compile` work offline. Follow their schemas and procedural reference.
+2. For commands that need Studio, run `node cli/index.js status`. If Studio is closed, use `backend start` to launch it headlessly. Inspect the schema and select the intended data root before starting. Pin the returned origin with `--base-url`. Local building graph operations and inline `vfx compile` work offline. See the [headless launch reference](../../docs/cli.md#launch-studio-without-the-ui) for service prerequisites and shutdown.
 3. For project-scoped operations, use known project and asset IDs when their identity is established. Otherwise resolve the project by name with `projects list` and the exact derivative with `assets list`. Ask the user to resolve ambiguous target IDs before operating on them. Global library operations may need no project.
 4. Pass a JSON object with `--json` or pipe it to `--json -`. Use `--dry-run` for mutations to validate locally, then use `--confirm` when the schema or dry run requires it. Save a new mesh version by default.
 5. Read stdout as JSON only on exit 0. Verify outputs by their saved IDs, preview files, diagnostics and requested graph or card placement. Restrict large reads with `--fields` or supported NDJSON.
 
 ## Failures and recovery
 
-Read the structured error on stderr. Report the code and attempted operation. For a connection failure before execution, check the selected Studio instance. If a write may have succeeded (`retrySafe:false`), inspect the actual target state before repeating it. Preserve and use workflow `promptId` or provider `recovery` when present. For access denial or cancellation, stop. Use the workflow, generation or batch reference for recovery steps.
+Read the structured error on stderr. Report the code and attempted operation. For a connection failure before execution, check the selected Studio instance and its startup log if applicable. If a write may have succeeded (`retrySafe:false`), inspect the actual target state before repeating it. Preserve and use workflow `promptId` or provider `recovery` when present. For access denial or cancellation, stop. Use the workflow, generation or batch reference for recovery steps.
 
 See the [CLI reference](../../docs/cli.md) for invocation, connection options and errors.

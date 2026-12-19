@@ -3,10 +3,10 @@ import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
 import { Buffer } from 'buffer';
-import { randomUUID } from 'crypto';
+import { randomUUID, timingSafeEqual } from 'crypto';
 import { createAssetEditRecord, createBrushChildRecord, resolveProjectImageSource, resolveProjectMeshSource } from './storage.js';
 import fs from 'fs/promises';
-import { createWriteStream, existsSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, renameSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import process from 'node:process';
@@ -179,6 +179,10 @@ import {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
+// CLI-owned local launches are loopback-only and carry a private shutdown key.
+const HEADLESS_TOKEN = process.env.GENSTUDIO_MODE !== 'server' &&
+  /^[a-f0-9]{64}$/.test(process.env.GENSTUDIO_HEADLESS_TOKEN || '')
+  ? process.env.GENSTUDIO_HEADLESS_TOKEN : null;
 
 // Where this backend ended up, for anything that has to FIND it rather than be
 // told: chiefly the MCP stdio bridge (mcp/stdio.js). The desktop shell moves the
@@ -189,12 +193,25 @@ const RUNTIME_FILE = path.join(DATA_DIR, 'runtime.json');
 function publishRuntimeInfo(port) {
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(RUNTIME_FILE, JSON.stringify({
+    const runtime = JSON.stringify({
       port,
       origin: `http://127.0.0.1:${port}`,
       pid: process.pid,
       startedAt: new Date().toISOString(),
-    }, null, 2));
+      ...(HEADLESS_TOKEN ? { headlessToken: HEADLESS_TOKEN } : {}),
+    }, null, 2);
+    if (HEADLESS_TOKEN) {
+      // Publish the private capability atomically with restrictive permissions.
+      const pending = RUNTIME_FILE + '.' + randomUUID() + '.tmp';
+      try {
+        writeFileSync(pending, runtime, { flag: 'wx', mode: 0o600 });
+        renameSync(pending, RUNTIME_FILE);
+      } finally {
+        rmSync(pending, { force: true });
+      }
+    } else {
+      writeFileSync(RUNTIME_FILE, runtime);
+    }
   } catch {
     // A read-only data dir costs discovery, not the server.
   }
@@ -585,6 +602,20 @@ app.get('/api/health', async (req, res) => {
   } catch { /* not fatal — the probe only needs to answer */ }
   res.json({ ok: true, mode: SERVER_MODE, version });
 });
+
+// Only the loopback CLI launch has a shutdown capability. A stale runtime
+// record cannot stop another process because every launch gets a new key.
+if (HEADLESS_TOKEN) {
+  app.post('/api/headless/stop', (req, res) => {
+    const token = Buffer.from(String(req.get('X-GenStudio-Headless-Token') || ''));
+    const expected = Buffer.from(HEADLESS_TOKEN);
+    if (token.length !== expected.length || !timingSafeEqual(token, expected)) {
+      return res.sendStatus(403);
+    }
+    res.once('finish', () => process.exit(0));
+    res.status(202).json({ stopping: true });
+  });
+}
 
 // App-level event stream (SSE). Lets an open browser UI learn about mutations
 // made outside of it (e.g. by an MCP client) and refetch instead of showing
@@ -12710,7 +12741,25 @@ if (HAS_DIST) {
 //                                  the shared-server path for a machine that is
 //                                  not running Docker.
 //   neither                     -> SQLite, which is every desktop install.
+function guardHeadlessWorkspace() {
+  if (HEADLESS_TOKEN || SERVER_MODE === 'server') return;
+  // A desktop launch must not open the same SQLite workspace while a CLI
+  // backend owns it (or is still starting and has not published runtime.json).
+  const active = pid => {
+    if (!Number.isSafeInteger(pid) || pid < 1 || pid === process.pid) return false;
+    try { process.kill(pid, 0); return true; }
+    catch (error) { return error.code !== 'ESRCH'; }
+  };
+  let runtime, launcher;
+  try { runtime = JSON.parse(readFileSync(RUNTIME_FILE, 'utf8')); } catch { /* absent */ }
+  try { launcher = Number(readFileSync(path.join(DATA_DIR, 'headless-start.lock'), 'utf8')); } catch { /* absent */ }
+  if ((runtime?.headlessToken && active(runtime.pid)) || active(launcher)) {
+    throw new Error('A headless Studio backend owns this workspace. Stop it with the CLI before opening another backend.');
+  }
+}
+
 async function bootstrapDatabase() {
+  guardHeadlessWorkspace();
   const wantsEmbedded = String(process.env.GENSTUDIO_DATABASE || '').toLowerCase() === 'embedded';
 
   if (wantsEmbedded && !process.env.GENSTUDIO_DATABASE_URL) {
@@ -12794,7 +12843,7 @@ bootstrapDatabase().then(() => initializeStorage()).then(async () => {
     }
   }
 
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, ...(HEADLESS_TOKEN ? ['127.0.0.1'] : []), () => {
     publishRuntimeInfo(PORT);
     console.log(`🚀 3D Gen Studio Backend running at http://localhost:${PORT}`);
     console.log(`📁 Local Workspace: ${DATA_DIR}`);

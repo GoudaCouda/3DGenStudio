@@ -2,6 +2,40 @@
 
 The CLI provides Studio's project, asset, workflow, generation, mesh, batch, animation, building, tree, VFX and settings operations. It requires Node.js 20 or later and uses Studio's existing HTTP API and local graph compilers. Run commands from the repository root. No additional dependencies or build step are needed.
 
+## Launch Studio without the UI
+
+Run the existing local backend in the background with `backend start`. The command waits until Studio answers its health endpoint and returns the origin, PID, data root and startup log path. A running backend for the same workspace is reused, including a backend started by the desktop application. No browser or Electron window opens.
+
+```sh
+node cli/index.js backend start --dry-run
+node cli/index.js backend start
+node cli/index.js --base-url http://127.0.0.1:3001 projects list
+node cli/index.js backend stop --confirm
+```
+
+Pin the returned origin for subsequent commands. The backend requires the repository's runtime dependencies (`npm install`) and uses the local SQLite workspace. `dataRoot` selects the absolute directory that contains `data/`. It defaults to `GENSTUDIO_DATA_ROOT`, an existing checkout or desktop workspace, then the checkout directory. Set an explicit `dataRoot` to choose a different workspace or reuse the desktop data directory when the app is closed. `port` defaults to `PORT` or 3001. A port collision requires a different port. Use the same data root when stopping.
+
+```sh
+node cli/index.js backend start --json '{"dataRoot":"/absolute/workspace","port":3002,"timeoutSeconds":60}'
+```
+
+The headless backend listens on loopback. Stop only affects a backend launched by the CLI, requires `--confirm`, and should be used after active generation and batch work finish. Stop the headless backend before opening the desktop app against that same workspace. Startup and shutdown leave the workspace intact. Logs are written to `logs/headless-backend.log` under the selected root. An interrupted startup can leave `data/headless-start.lock`; verify the recorded launcher PID and `data/runtime.json` before clearing a stale lock.
+
+ComfyUI and optional Python mesh, rigging and motion services use their existing Studio settings and must be running at their configured URLs when a command needs them. Headless launch starts the Node backend; Electron's service provisioning and on-demand service launcher remain separate. Use the existing configured service or its documented platform launcher.
+
+Desktop builds include the CLI under `resources/app/cli/` (macOS uses `Contents/Resources/app/cli/`). Use the bundled Electron executable in Node mode to match its SQLite native module. For Windows PowerShell, replace the installation path if necessary.
+
+```powershell
+$studio = "$env:LOCALAPPDATA\Programs\3D Gen Studio"
+$previous = $env:ELECTRON_RUN_AS_NODE
+try {
+  $env:ELECTRON_RUN_AS_NODE = '1'
+  & "$studio\3D Gen Studio.exe" "$studio\resources\app\cli\index.js" backend start | Out-String
+} finally {
+  $env:ELECTRON_RUN_AS_NODE = $previous
+}
+```
+
 ## List and summarize projects
 
 ```sh

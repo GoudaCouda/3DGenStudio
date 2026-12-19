@@ -25,7 +25,7 @@ function loopbackOrigin(port) {
   return `http://127.0.0.1:${port}`
 }
 
-function runtimeDirectories({ env, platform, cwd, home }) {
+export function runtimeDirectories({ env, platform, cwd, home }) {
   const dirs = []
   if (env.GENSTUDIO_DATA_ROOT) dirs.push(env.GENSTUDIO_DATA_ROOT)
   dirs.push(cwd)

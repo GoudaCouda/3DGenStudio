@@ -133,6 +133,7 @@ async function main() {
     return
   }
   const definition = commands[command]
+  if (definition.localOnly && values['base-url'] !== undefined) invalidArgument()
   const dryRun = values['dry-run'] === true
   const confirm = values.confirm === true
   if ((dryRun && !definition.mutates) || (confirm && !definition.destructive)) invalidArgument()
@@ -167,7 +168,7 @@ async function main() {
 
 function errorExitCode(error) {
   if (['INVALID_ARGUMENT', 'ACCESS_DENIED', 'NOT_FOUND', 'ABORTED', 'WORKFLOW_FAILED', 'PROVIDER_FAILED',
-    'LOCAL_TOOL_FAILED', 'FILE_EXISTS', 'BATCH_BUSY'].includes(error.code)) return 1
+    'LOCAL_TOOL_FAILED', 'FILE_EXISTS', 'BATCH_BUSY', 'BACKEND_BUSY', 'PORT_IN_USE', 'BACKEND_NOT_OWNED'].includes(error.code)) return 1
   if (error.code === 'HTTP_ERROR' && error.status !== 408 && error.status !== 429 && error.status < 500) return 1
   return 2
 }
@@ -181,7 +182,7 @@ try {
 } catch (error) {
   const details = error instanceof StudioError
     ? { code: error.code, operation: error.operation, message: error.message, status: error.status,
-      promptId: error.promptId, recovery: error.recovery, issues: error.issues }
+      promptId: error.promptId, recovery: error.recovery, issues: error.issues, logPath: error.logPath }
     : { code: 'INTERNAL_ERROR', operation: 'cli', message: 'Studio CLI failed' }
   process.exitCode = errorExitCode(details)
   if (mutationStarted && process.exitCode === 2) details.retrySafe = false
