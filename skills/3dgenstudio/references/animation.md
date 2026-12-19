@@ -4,6 +4,7 @@ Select the exact GLB version to work on. Use `animation describe-rig` to read th
 
 ## Build or repair a rig
 
+- For automatic AI rigging through Studio's rigging service, use `mesh auto-rig`. Where a matching rigged source exists, use `mesh transfer-rig` with the unrigged target and rigged source as described in [mesh processing](mesh-processing.md). Use the shape or rigid-parts commands below when the skeleton structure itself needs controlling.
 - For an organic mesh, run `animation analyze-shape` and use its numbered tips in `animation build-rig`. The mesh-tools service extracts the curve skeleton. For mechanical pieces, use `animation rig-rigid-parts`. If using numbered parts, pass the same part-reading settings used by `mesh describe`. Use the same settings for rigid part binding with `animation rebind-weights`.
 - Use a new version for bone edits and weight repairs. Read the rig again after renaming, adding or splitting bones. Compare `deformationBefore`, `deformationAfter` and `weightIssuesAfter` for a rebind. Rebuilding an existing rig with `replace:true` drops its clips from the resulting mesh. Keep the source available if its motion is needed.
 

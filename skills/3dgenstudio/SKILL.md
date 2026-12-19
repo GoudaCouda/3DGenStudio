@@ -1,50 +1,49 @@
 ---
 name: 3dgenstudio
-description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, batch recipes, saved ComfyUI workflows, AI generation, job recovery, mesh processing, rigging, animation, procedural trees, buildings, VFX, or Studio settings.
+description: Use when generating, editing, inspecting, rigging, animating or exporting 3D assets in 3D Gen Studio, running ComfyUI workflows, creating procedural trees, buildings or VFX, or managing Studio projects, assets and batch recipes.
 ---
 
-# Studio projects and assets
+# 3D Gen Studio
 
-1. Locate the user's selected 3DGenStudio checkout and run Node.js 20 or later from its repository root. If the checkout is ambiguous, ask which one to use. See the [CLI reference](../../docs/cli.md) for syntax, connection options and errors.
-2. Run `node cli/index.js status` to discover Studio. Use `--base-url <origin>` if the user specifies a target. Pin subsequent Studio operations to the resolved origin with `--base-url`.
-3. Inspect the relevant command with `node cli/index.js schema <dotted-command-name>`. Use its input schema and supported output formats. Help and schema work offline.
-4. For project-scoped work, run `node cli/index.js --base-url <origin> projects list`. If the list is empty, report that and stop the project-scoped task. Select the matching numeric project ID. When multiple projects match, present their names and IDs and wait for the user's selection before any project-specific reads.
-5. For project inventories, use `projects summary` with `--json` and an object containing the selected `id`, or pipe the object to `--json -`. The summary includes the project identity and unique asset ID/type pairs for linked edits and versions. Preserve linked children with parents outside the project. Query `assets library` separately when requested.
-6. For compact inventories, use `--fields` to limit output to needed fields, retaining project identity and asset IDs for verification. Use NDJSON for supported large flat lists. Verify the selected ID and count distinct asset IDs by type. Check that the sum equals the number of unique IDs. Report the project name, ID, compact counts and requested asset IDs.
+Use Studio's CLI to choose a workflow, inspect the actual inputs, execute the authorized operation and verify its result. The command schema is the source of truth for argument names and options.
 
-## If a connection or read fails
+## Choose the operation
 
-Check exit status and parse stdout only for successful operations. On failure, report the structured error code and operation from stderr and the attempted target when known. For `UNREACHABLE` or `TIMEOUT`, ask the user to start or check Studio and verify the specified target before retrying. For access denial or cancellation, stop. Consult the CLI reference for other errors. Report failed or incomplete inventory as such.
+| Goal | Commands and reference |
+| --- | --- |
+| Local image/mesh generation, background removal or image editing | Discover and run a saved ComfyUI workflow with `workflows list`, `workflows run` and `workflows status`. [Workflows](references/workflows.md) |
+| Image or mesh generation/editing through a configured provider, including custom texture or rigging APIs | `images generate`, `images edit`, `mesh generate-tencent`, `mesh generate-tripo`, `mesh generate-hitem`, `mesh generate` for custom generators, `mesh result`, `mesh edit`, `mesh texture`, `mesh rig-api`. [Generation](references/generation.md) |
+| Geometry cleanup, UVs, baking, LODs, collision and file export | `mesh inspect` then the relevant typed mesh tool. [Mesh processing](references/mesh-processing.md) |
+| Skeletons, skin weights, pose and motion | Choose from the rigging table below. [Animation](references/animation.md) |
+| Repeated generations or multi-stage recipes | `batch get`, `batch update`, `batch run`. [Batch](references/batch.md) |
+| Procedural trees, buildings and particles | `tree`, `building`, `vfx` command groups. [Procedural generation](references/procedural.md) |
+| Find, preview, transfer, tag or manage assets | `assets` commands. [Asset operations](references/asset-operations.md) |
+| Wire graph nodes or organize Kanban cards | `graph` and `cards` commands. [Graph and Kanban](references/graph-cards.md) |
+| Project inventories, bundles, settings or system information | `projects`, `settings` and `system stats`. [Project operations](references/project-operations.md) |
 
+### Rigging and animation selection
 
-## Project and settings operations
+| Starting point or goal | Command |
+| --- | --- |
+| Unrigged mesh, automatic AI rigging through Studio's local rigging service | `mesh auto-rig` |
+| Unrigged target and a matching rigged source | `mesh transfer-rig` |
+| Organic shape needing an explicit skeleton and chain control | `animation analyze-shape` → `animation build-rig` |
+| Mechanical or articulated rigid pieces | `mesh describe` → `animation rig-rigid-parts` |
+| Existing rig needing inspection, labels, bone edits or weight repair | `animation describe-rig`, `animation inspect-rig`, then the specific edit command |
+| Existing clip, custom pose or new motion | `animation preview` with `clip`, `pose` or `spec`; `animation save` to bake new motion |
+| Configured custom rigging API | `mesh rig-api` |
+| Export a saved rig or motion | `mesh export` (GLB) or `mesh convert-fbx` (FBX) |
 
-For full project records, project creation and updates, bundle import and export,
-deletion, settings and system stats, follow the [project operations reference](references/project-operations.md).
+## Execute and verify
 
-## Asset operations
+1. Run Node.js 20 or later from the selected 3DGenStudio checkout. Discover commands with `node cli/index.js schema` and inspect one with `node cli/index.js schema <dotted-command-name>`.
+2. For commands that need Studio, run `node cli/index.js status`. Pin the resolved origin with `--base-url`. Local building graph operations and inline `vfx compile` work offline. Follow their schemas and procedural reference.
+3. For project-scoped operations, use known project and asset IDs when their identity is established. Otherwise resolve the project by name with `projects list` and the exact derivative with `assets list`. Ask the user to resolve ambiguous target IDs before operating on them. Global library operations may need no project.
+4. Pass a JSON object with `--json` or pipe it to `--json -`. Use `--dry-run` for mutations to validate locally, then use `--confirm` when the schema or dry run requires it. Save a new mesh version by default.
+5. Read stdout as JSON only on exit 0. Verify outputs by their saved IDs, preview files, diagnostics and requested graph or card placement. Restrict large reads with `--fields` or supported NDJSON.
 
-For library search and paging, exact edit/version selection, tags, previews,
-file transfer and safe linking or deletion, follow the
-[asset operations reference](references/asset-operations.md).
+## Failures and recovery
 
-For wiring graph nodes, moving Kanban cards or targeting generation results, see the
-[graph and Kanban reference](references/graph-cards.md).
+Read the structured error on stderr. Report the code and attempted operation. For a connection failure before execution, check the selected Studio instance. If a write may have succeeded (`retrySafe:false`), inspect the actual target state before repeating it. Preserve and use workflow `promptId` or provider `recovery` when present. For access denial or cancellation, stop. Use the workflow, generation or batch reference for recovery steps.
 
-For saved ComfyUI runs, input bindings or recovery by prompt ID, read the
-[workflow reference](references/workflows.md).
-
-For external image or mesh providers and recovery by provider job ID, read the
-[generation reference](references/generation.md).
-
-For inspecting, finishing, rigging or exporting a local mesh, read the
-[mesh-processing reference](references/mesh-processing.md).
-
-For group and stage recipes or batch resume and restart, read the
-[batch reference](references/batch.md).
-
-For rig analysis and edits, pose or clip previews, retargeting, or exports of animated meshes, read the
-[animation reference](references/animation.md).
-
-For procedural trees, building graphs and VFX effects, use the
-[procedural generation reference](references/procedural.md).
+See the [CLI reference](../../docs/cli.md) for invocation, connection options and errors.

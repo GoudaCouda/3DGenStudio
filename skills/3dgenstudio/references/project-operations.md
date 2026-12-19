@@ -1,6 +1,7 @@
 # Project and settings operations
 
-- Discover Studio, pin its origin and select a project by ID using the inventory instructions.
+- Discover Studio and pin its origin. Resolve an unknown project ID with `projects list`. If no projects exist, report the empty result. Use the matching numeric ID, including known IDs from earlier steps. Ask the user when several projects match.
+- For a compact inventory, call `projects summary` with `{"id":123}` using the actual project ID. It returns project identity and unique linked asset ID/type pairs, including derivatives whose parents are outside the project. For counts, group distinct asset IDs by type and verify the total. Report the project name, ID, counts and requested asset IDs. Use `assets library` when the user requests the global inventory.
 - Inspect the command schema offline. Pass detail `full` in the JSON input to project list or get when preset, status and other upstream fields matter.
 - Use `projects create` and `projects update` for project changes. Supply only the requested updates. Inspect the returned project ID and fields.
 - Before mutation, validate with `--dry-run`. Backend checks remain unverified. Execute only the authorized change. Inspect the result before taking another action.

@@ -3,7 +3,7 @@
 Use the [CLI command reference](../../../docs/cli.md#find-inspect-and-manage-assets)
 and each dotted command's offline schema. Pin the resolved Studio origin.
 
-- Select the numeric project ID from the project list. Read `assets list`
+- Use the known numeric project ID or resolve it from the project list. Read `assets list`
   with `detail:"full"` and `includeChildren:true` to locate exact versions or
   edits, including a linked child whose parent is outside the project. Use its
   own numeric ID for view, download, tags and linking.
