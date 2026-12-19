@@ -218,7 +218,7 @@ export async function saveAssetVersion({
 export async function saveAssetEdit({
   parentAssetId, editId = null, projectId = null, name = '', bytes, extension = 'png',
   thumbnailBytes = null, thumbnailFilename = null,
-  width = 0, height = 0, createdAt = Date.now(), relativePath = null
+  width = 0, height = 0, metadata = {}, createdAt = Date.now(), relativePath = null
 }) {
   const remote = getRemoteTarget();
   if (!remote) {
@@ -227,14 +227,14 @@ export async function saveAssetEdit({
       editId: editId || randomUUID(),
       name,
       filePath: await writeLocalAssetBytes('image', bytes, extension, relativePath),
-      width, height, createdAt, projectId
+      width, height, metadata, createdAt, projectId
     });
     const thumbnailPath = await writeLocalThumbnailBytes(thumbnailBytes, thumbnailFilename);
     return thumbnailPath && saved?.id ? await updateAssetThumbnail(saved.id, thumbnailPath) : saved;
   }
   return await postIngestWithRetry(remote, `/api/assets/${parentAssetId}/edits`, {
     bytes, extension, thumbnailBytes, thumbnailFilename,
-    payload: { editId: editId || randomUUID(), name, projectId, width, height, createdAt, relativePath }
+    payload: { editId: editId || randomUUID(), name, projectId, width, height, metadata, createdAt, relativePath }
   }, 'image edit');
 }
 
