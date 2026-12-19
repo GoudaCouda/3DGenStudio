@@ -1,6 +1,6 @@
 # Studio CLI
 
-The CLI provides Studio's project, asset, workflow, generation, mesh, batch, animation, building, tree, VFX and settings operations. It requires Node.js 20 or later and uses Studio's existing HTTP API and local graph compilers. Run commands from the repository root. No additional dependencies or build step are needed.
+The CLI provides Studio's project, asset, workflow, generation, mesh, batch, animation, building, tree, VFX and settings operations. It requires Node.js 20 or later and uses Studio's existing HTTP API and local graph compilers. Run commands from the repository root after installing the existing project dependencies. The CLI requires no separate package or build step.
 
 ## Launch Studio without the UI
 
@@ -20,6 +20,8 @@ node cli/index.js backend start --json '{"dataRoot":"/absolute/workspace","port"
 ```
 
 The headless backend listens on loopback. Stop only affects a backend launched by the CLI, requires `--confirm`, and should be used after active generation and batch work finish. Stop the headless backend before opening the desktop app against that same workspace. Startup and shutdown leave the workspace intact. Logs are written to `logs/headless-backend.log` under the selected root. An interrupted startup can leave `data/headless-start.lock`; verify the recorded launcher PID and `data/runtime.json` before clearing a stale lock.
+
+If `BACKEND_START_FAILED` reports `ERR_MODULE_NOT_FOUND` in the startup log, install the checkout's runtime dependencies before retrying. A successful startup dry run validates the input and does not check dependency availability.
 
 ComfyUI and optional Python mesh, rigging and motion services use their existing Studio settings and must be running at their configured URLs when a command needs them. Headless launch starts the Node backend; Electron's service provisioning and on-demand service launcher remain separate. Use the existing configured service or its documented platform launcher.
 
@@ -300,13 +302,23 @@ Texture inputs take numeric image asset IDs from the global library. Supply alph
 
 Read the node catalog with `building describe-catalog`. Use `detail:"summary"` for discovery or `type:"mass"` for a single node’s full definition. Graph creation, compilation, wings, styles and reference edits work offline. List and get saved Building assets through the global library.
 
-```sh
-printf '%s\n' '{"name":"Hall","seed":0,"stages":[{"type":"mass","props":{"levelCount":2}},{"type":"roof","modes":{"kind":"hip"}}]}' | node cli/index.js building create-graph --json -
+For example, this PowerShell sequence builds a two-storey workshop with openings and a gable roof, saves the graph document locally and compiles the same graph. It works with Studio closed.
+
+```powershell
+$design = '{"name":"Workshop","seed":0,"shape":{"outer":[[-4,-3],[4,-3],[4,3],[-4,3]]},"stages":[{"type":"mass","props":{"levelCount":2}},{"type":"facade","props":{"placeDoor":true}},{"type":"roof","modes":{"kind":"gable"}}]}'
+$created = $design | node cli/index.js building create-graph --json - | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $created.ok) { throw 'Graph creation failed' }
+$created.graph | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 workshop.json
+$graph = Get-Content -Raw workshop.json | ConvertFrom-Json
+$payload = @{ graph = $graph } | ConvertTo-Json -Depth 100 -Compress
+$payload | node cli/index.js building compile --json -
 ```
 
 Use the returned `graph` as input for subsequent edits. Add a separately roofed volume with `building add-wing`. Applying a style pack rebuilds the stages between the footprint and output. Use `building set-reference` to append a library image or mesh to a slot, or set `replace:true` to replace that slot’s list. Node properties refer to slot names and the graph stores the asset IDs in its reference table.
 
-Run `building compile` and inspect the diagnostics before saving. Use `includeIr:true` only when you need the full geometry description. `building save` creates a global Building document with its reference digest. Pass `assetId` and `--confirm` to overwrite a Building. A graph that fails compilation requires an explicit `allowIncomplete:true` to save. New building thumbnails are rendered by the editor when opened and saved there.
+Run `building compile` and inspect the diagnostics before saving. `summary.stats.roofHeight` is the height of the tallest roof. Use `includeIr:true` and inspect the roof face coordinates or opening transforms when verifying precise elevations or opening placements. `building save` creates a global Building document with its reference digest. Pass `assetId` and `--confirm` to overwrite a Building. A graph that fails compilation requires an explicit `allowIncomplete:true` to save. New building thumbnails are rendered by the editor when opened and saved there.
+
+After reviewing the compilation, reuse `$payload` with the selected Studio origin in `$origin`. Validate and save with `node cli/index.js --base-url $origin building save --json - --dry-run` and then `node cli/index.js --base-url $origin building save --json -`, piping `$payload` into each command. Verify the returned `assetId` with `building get`.
 
 ## Procedural VFX
 

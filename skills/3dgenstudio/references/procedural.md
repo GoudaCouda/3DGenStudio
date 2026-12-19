@@ -9,9 +9,10 @@
 
 ## Buildings
 
-- The Building asset is a graph document in the global library. Discover nodes, ports, properties and modes with `building describe-catalog`. Create a graph from ordered stages and keep the returned document. Use `building add-wing` for another separately roofed volume. Apply a style pack before custom stage edits because applying it rebuilds the pipeline.
+- The Building asset is a graph document in the global library. Discover nodes with `building describe-catalog` using `{"detail":"summary"}`, then request each required node by `type` for its full properties, ports and modes. Create a graph from ordered stages. Extract the returned `graph` object, preserve it as JSON and wrap it as `{"graph": ...}` for compile, edit and save commands. See the [building example](../../../docs/cli.md#procedural-buildings) for creating, preserving and checking a graph before saving.
+- Use `building add-wing` for another separately roofed volume. Apply a style pack before custom stage edits because applying it rebuilds the pipeline.
 - Use `building set-reference` for textures and models. Nodes refer to slot names, and the graph's references map those slots to asset IDs. Each slot accepts multiple entries. A texture is selected per building, and models can be selected per opening using the seed. Verify the referenced library assets.
-- Compile after changing the graph. Inspect warnings as well as errors, since a misplaced facade or roof detail can compile without contributing. Check the summary’s storeys, roofs, slot counts and diagnostics against the intended structure. Save the checked document globally, using `--confirm` with the existing asset ID for an overwrite. The GPU-rendered thumbnail is produced in the editor.
+- Compile after changing the graph. Inspect warnings as well as errors, since a misplaced facade or roof detail can compile without contributing. Check the summary’s storeys, roofs, slot counts and diagnostics against the intended structure. Request `includeIr:true` only to inspect actual geometry or opening placement. Save the checked document globally, using `--confirm` with the existing asset ID for an overwrite. Verify the returned ID with `building get`. The GPU-rendered thumbnail is produced in the editor.
 
 ## VFX
 
