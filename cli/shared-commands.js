@@ -34,7 +34,7 @@ export function sharedCommands(register, idFields = []) {
       inputSchema: operationSchema({ ...definition, schema }),
       outputFields: options.outputFields ?? [],
       outputFormats: options.outputFormats ?? ['json'],
-      mutates, destructive, isDestructive, offline: options.offline,
+      mutates, destructive, isDestructive, offline: options.offline, offlineWhen: options.offlineWhen,
       confirmation: options.confirmation,
       description: options.description ?? definition.description,
       sideEffect: options.sideEffect,

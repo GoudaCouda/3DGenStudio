@@ -160,7 +160,16 @@ export function createApiClient(baseUrl, { fetch: fetchImpl = globalThis.fetch, 
     return Buffer.from(await res.arrayBuffer());
   }
 
-  return { base, apiJson, apiForm, apiFormSse, apiJsonSse, subscribeSse, assetUrl, fetchAssetBuffer, fetchMotionBuffer };
+  async function fetchVfxSpriteBuffer(file) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(png|jpg|jpeg|webp|glb|gltf)$/i.test(file)) {
+      throw new Error('Invalid VFX preset asset file');
+    }
+    const res = await fetchImpl(`${base}/resources/vfx/assets/${encodeURIComponent(file)}`);
+    if (!res.ok) throw new Error(`Could not read the bundled file "${file}" (HTTP ${res.status}).`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  return { base, apiJson, apiForm, apiFormSse, apiJsonSse, subscribeSse, assetUrl, fetchAssetBuffer, fetchMotionBuffer, fetchVfxSpriteBuffer };
 }
 
 // ---------------------------------------------------------------------------

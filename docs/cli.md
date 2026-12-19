@@ -274,6 +274,23 @@ Use the returned `graph` as input for subsequent edits. Add a separately roofed 
 
 Run `building compile` and inspect the diagnostics before saving. Use `includeIr:true` only when you need the full geometry description. `building save` creates a global Building document with its reference digest. Pass `assetId` and `--confirm` to overwrite a Building. A graph that fails compilation requires an explicit `allowIncomplete:true` to save. New building thumbnails are rendered by the editor when opened and saved there.
 
+## Procedural VFX
+
+Use `vfx describe-catalog` to discover block, operator and context definitions, including value modes and engine support. Narrow by `context`, `search`, `include` and `detail`. Read a saved document with `vfx get-graph`. The compiler runs offline for inline graphs and accepts a saved `assetId` when connected to Studio.
+
+`vfx list-sprites` lists bundled sprites and meshes. Install a file with `vfx install-sprite` to get its library asset ID. Repeated installs reuse the existing asset. Use `vfx set-texture` with a graph, slot and asset ID to change the reference table. Supply `blockId` and optionally `prop` to connect the block property to that slot in the same edit.
+
+`vfx render-preview` accepts either a graph or a saved asset ID. Pass `filmstrip:true` to render several moments into one PNG. The response includes local paths in `previews`, the frame times, alive/drawn/clipped counts and diagnostics. This is Studio's CPU preview with simplified particles, so texture appearance, trail rendering and mesh particles need the editor viewport for verification.
+
+Use `vfx compile` before `vfx save-graph`. The latter stores the document and its reference digest in the global library. A compilation error requires `allowIncomplete:true` to save the incomplete effect. Overwriting a saved effect requires its `assetId` and `--confirm`. The editor produces the thumbnail when it opens and saves the effect.
+
+```sh
+node cli/index.js schema vfx.export-bundle
+printf '%s\n' '{"assetId":42,"engineTarget":"unity"}' | node cli/index.js vfx export-bundle --json -
+```
+
+`vfx export-bundle` returns the engine export plan by default, including files, references, warnings and compatibility gaps. Use `includeManifest:true` for the full manifest. To create the importable folder, pass a new absolute `folder` on the CLI machine. The CLI downloads the files from the selected Studio origin and writes the existing export manifest last. Existing folders are protected. If a download fails, inspect the partial folder before choosing a new output path.
+
 ## Control output size
 
 ```sh

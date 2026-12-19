@@ -62,7 +62,7 @@ export function createCliApi(origin, { writeTimeoutMs = 60000 } = {}) {
     sseTimeoutMs: writeTimeoutMs,
     sseError: (code, apiPath) => new StudioError(code, 'POST /api' + apiPath),
     fetch: async (input, init = {}) => {
-      const binaryPrefix = ['/assets/', '/resources/animations/'].find(prefix =>
+      const binaryPrefix = ['/assets/', '/resources/animations/', '/resources/vfx/assets/'].find(prefix =>
         typeof input === 'string' && input.startsWith(selectedOrigin + prefix))
       const eventStream = new Headers(init.headers).get('accept') === 'text/event-stream'
       const url = new URL(input)

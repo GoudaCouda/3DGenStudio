@@ -9,7 +9,7 @@ import {
   packAssetDisplayName,
   presetAssetName,
 } from '../../vfx/preset.js';
-import { Buffer } from 'node:buffer';
+import { Buffer, File } from 'node:buffer';
 
 // Particle effects: the /vfx editor's documents, reachable from an agent.
 //
@@ -84,13 +84,13 @@ function summarise(doc, compiled) {
  */
 async function loadGraph(api, assetId) {
   const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
-  if (!record?.filePath) throw new Error(`Asset ${assetId} has no file. Is it a VFX effect?`);
+  if (!record?.filePath || String(record.assetTypeName || record.type || '').toLowerCase() !== 'vfx') {
+    throw new Error(`Asset ${assetId} is not a VFX effect with a stored file.`);
+  }
   // assetUrl, not a hand-built path: a record carries `filePath`
   // ("data/assets/vfx/x.json") while a listing row carries `filename`
   // ("vfx/x.json"), and that helper is the one place that accepts either.
-  const response = await fetch(api.assetUrl(record.filePath));
-  if (!response.ok) throw new Error(`Could not read the effect file (HTTP ${response.status})`);
-  const raw = await response.json();
+  const raw = JSON.parse((await api.fetchAssetBuffer(record.filePath)).toString('utf8'));
   return { record, doc: normalizeVfxDoc(raw) };
 }
 
@@ -348,9 +348,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     }
 
     // Straight off the static mount, the way the browser reads it - no route.
-    const res = await fetch(`${api.base}/resources/vfx/assets/${encodeURIComponent(file)}`);
-    if (!res.ok) throw new Error(`Could not read the bundled file "${file}" (HTTP ${res.status})`);
-    const bytes = Buffer.from(await res.arrayBuffer());
+    const bytes = await api.fetchVfxSpriteBuffer(file);
 
     const form = new FormData();
     form.append('file', new Blob([bytes], { type: entry.kind === 'mesh' ? 'model/gltf-binary' : 'image/png' }), file);
@@ -380,14 +378,15 @@ export function registerVfxTools(server, { api, notifyMutation }) {
         .describe('Also point this block\'s texture/mesh property at the slot. Omit if the blocks already name it.'),
       prop: z.string().optional().describe('Which property on that block (default: the block\'s only asset property).'),
     },
-  }, toolHandler(async ({ graph, slot, assetId, kind, colorSpace, blockId, prop }) => {
+  }, toolHandler(async ({ graph, slot, assetId, kind, colorSpace, blockId, prop }, extra) => {
     // A MISSING ASSET IS AN ANSWER, NOT A CRASH. The record route replies with a
     // plain-text 404, so letting it throw hands the caller a parse error where
     // "there is no asset 999" would have told them what to do.
     let record = null;
     try {
       record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
-    } catch {
+    } catch (error) {
+      if (extra?.strictVfxReads && error?.status !== 404) throw error;
       record = null;
     }
     if (!record || !record.id) {
@@ -395,6 +394,9 @@ export function registerVfxTools(server, { api, notifyMutation }) {
         error: `No asset ${assetId} in this library.`,
         hint: 'list_library_assets finds ids; install_vfx_sprite returns one for a bundled sprite.',
       };
+    }
+    if (String(record.assetTypeName || record.type || '').toLowerCase() !== kind) {
+      return { error: `Asset ${assetId} is not a ${kind}.` };
     }
 
     const doc = normalizeVfxDoc(graph);
@@ -416,10 +418,10 @@ export function registerVfxTools(server, { api, notifyMutation }) {
             const assetProps = Object.entries(def?.props || {})
               .filter(([, p]) => p.type === 'texture' || p.type === 'mesh')
               .map(([name]) => name);
-            const target = prop || assetProps[0];
-            if (!target) {
+            const target = prop || assetProps.find(name => def.props[name].type === (kind === 'image' ? 'texture' : 'mesh'));
+            if (!target || !assetProps.includes(target) || def.props[target].type !== (kind === 'image' ? 'texture' : 'mesh')) {
               return {
-                error: `Block "${blockId}" (${block.type}) has no texture or mesh property.`,
+                error: `Block "${blockId}" (${block.type}) has no matching ${kind} asset property "${target || ''}".`,
               };
             }
             block.props = { ...block.props, [target]: { mode: 'const', v: slot } };
@@ -480,76 +482,64 @@ export function registerVfxTools(server, { api, notifyMutation }) {
         .describe('Multiple of the effect radius. Default 2.6 - raise it if the effect fills the frame.'),
     },
     annotations: { readOnlyHint: true },
-  }, async ({
+  }, toolHandler(async ({
     graph, assetId, times, width, height, azimuth, elevation, distance, filmstrip,
   } = {}) => {
-    try {
-      let doc = graph;
-      if (!doc) {
-        if (!assetId) {
-          return jsonResult({ error: 'Pass either `graph` or `assetId`.' });
-        }
-        const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
-        const file = await fetch(api.assetUrl(record?.filePath));
-        if (!file.ok) return jsonResult({ error: `Could not read effect ${assetId}.` });
-        doc = await file.json();
+    let doc = graph;
+    if (!doc) {
+      if (!assetId) {
+        return { error: 'Pass either `graph` or `assetId`.' };
       }
-
-      const view = {};
-      if (Number.isFinite(azimuth)) view.azimuth = azimuth;
-      if (Number.isFinite(elevation)) view.elevation = elevation;
-      if (Number.isFinite(distance)) view.distance = distance;
-
-      const result = await api.apiJson('POST', '/vfx/preview', {
-        body: { graph: doc, times, width, height, view, filmstrip },
-      });
-
-      if (result.error) return jsonResult(result);
-
-      // THE NUMBERS TRAVEL WITH THE PICTURES. "0 drawn, 400 clipped" and
-      // "0 drawn, 0 clipped" look identical as a black frame and are different
-      // bugs: the first is framing or scale, the second means nothing is being
-      // emitted at all.
-      const content = [{
-        type: 'text',
-        text: JSON.stringify({
-          stats: result.stats,
-          frames: result.frames.map((f) => ({
-            time: f.time, alive: f.alive, drawn: f.drawn, clipped: f.clipped,
-          })),
-          diagnostics: result.diagnostics,
-          ...(result.frames.every((f) => f.drawn === 0)
-            ? {
-              nothingDrawn: 'No particle reached the frame. If `clipped` is high the camera framing or the '
-                + 'particle sizes are wrong; if it is zero, nothing is being emitted - check the spawn rate '
-                + 'and that a clip covers these times.',
-            }
-            : {}),
-        }, null, 2),
-      }];
-      if (result.filmstrip) {
-        content[0].text = JSON.stringify({
-          ...JSON.parse(content[0].text),
-          filmstrip: {
-            grid: `${result.filmstrip.cols}x${result.filmstrip.rows}`,
-            // WHICH CELL IS WHICH MOMENT. Without this the strip is twelve
-            // unlabelled pictures and the times below cannot be matched to
-            // them - reading left to right, top to bottom.
-            order: 'left to right, top to bottom',
-            times: result.filmstrip.times,
-          },
-        }, null, 2);
-        content.push({ type: 'image', data: result.filmstrip.png, mimeType: 'image/png' });
-      } else {
-        for (const frame of result.frames) {
-          content.push({ type: 'image', data: frame.png, mimeType: 'image/png' });
-        }
-      }
-      return { content };
-    } catch (error) {
-      return jsonResult({ error: error?.message || 'Failed to render a preview' });
+      doc = (await loadGraph(api, assetId)).doc;
     }
-  });
+
+    const view = {};
+    if (Number.isFinite(azimuth)) view.azimuth = azimuth;
+    if (Number.isFinite(elevation)) view.elevation = elevation;
+    if (Number.isFinite(distance)) view.distance = distance;
+
+    const result = await api.apiJson('POST', '/vfx/preview', {
+      body: { graph: doc, times, width, height, view, filmstrip },
+    });
+
+    if (result.error) return result;
+
+    // The frame counts distinguish a framing problem from an effect that
+    // emits no particles.
+    const summary = {
+      stats: result.stats,
+      frames: result.frames.map((f) => ({
+        time: f.time, alive: f.alive, drawn: f.drawn, clipped: f.clipped,
+      })),
+      diagnostics: result.diagnostics,
+      ...(result.frames.every((f) => f.drawn === 0)
+        ? {
+          nothingDrawn: 'No particle reached the frame. If `clipped` is high the camera framing or the '
+            + 'particle sizes are wrong; if it is zero, nothing is being emitted - check the spawn rate '
+            + 'and that a clip covers these times.',
+        }
+        : {}),
+    };
+    let images;
+    if (result.filmstrip) {
+      summary.filmstrip = {
+        grid: `${result.filmstrip.cols}x${result.filmstrip.rows}`,
+        // The moments correspond to the tiles in visual reading order.
+        order: 'left to right, top to bottom',
+        times: result.filmstrip.times,
+      };
+      images = [result.filmstrip.png];
+    } else {
+      images = result.frames.map(frame => frame.png);
+    }
+    return { summary, images };
+  }, result => {
+    if (result.error) return jsonResult(result);
+    return { content: [
+      { type: 'text', text: JSON.stringify(result.summary, null, 2) },
+      ...result.images.map(data => ({ type: 'image', data, mimeType: 'image/png' })),
+    ] };
+  }, error => jsonResult({ error: error?.message || 'Failed to render a preview' })));
 
   server.registerTool('save_vfx_graph', {
     title: 'Save a VFX effect',
@@ -577,6 +567,10 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     form.append('file', file);
     let saved;
     if (assetId) {
+      const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
+      if (String(record?.assetTypeName || record?.type || '').toLowerCase() !== 'vfx') {
+        throw new Error(`Asset ${assetId} is not a VFX effect.`);
+      }
       // The replace dialect: ONE `payload` JSON part. library-upload takes loose
       // fields instead, and getting the two the wrong way round produces a 400
       // that says nothing useful - see the header of src/utils/vfxApi.js.

@@ -1,6 +1,6 @@
 ---
 name: 3dgenstudio
-description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, batch recipes, saved ComfyUI workflows, AI generation, job recovery, mesh processing, rigging, animation, procedural trees and buildings, or Studio settings.
+description: Use when working with 3D Gen Studio projects, assets, graph nodes, Kanban cards, batch recipes, saved ComfyUI workflows, AI generation, job recovery, mesh processing, rigging, animation, procedural trees, buildings, VFX, or Studio settings.
 ---
 
 # Studio projects and assets
@@ -46,5 +46,5 @@ For group and stage recipes or batch resume and restart, read the
 For rig analysis and edits, pose or clip previews, retargeting, or exports of animated meshes, read the
 [animation reference](references/animation.md).
 
-For procedural trees and building graphs, use the
+For procedural trees, building graphs and VFX effects, use the
 [procedural generation reference](references/procedural.md).

@@ -142,7 +142,7 @@ async function main() {
     })
     return
   }
-  const studio = definition.offline ? undefined : await Studio.connect({ baseUrl: values['base-url'] }).catch(error => {
+  const studio = definition.offline || definition.offlineWhen?.(input) ? undefined : await Studio.connect({ baseUrl: values['base-url'] }).catch(error => {
     if (values['base-url'] !== undefined && error instanceof StudioError && error.code === 'INVALID_ARGUMENT') {
       invalidArgument()
     }

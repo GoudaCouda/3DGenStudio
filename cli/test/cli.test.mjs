@@ -106,7 +106,9 @@ test('help and schema are offline', async t => {
       'animation.list', 'animation.list-motion-library', 'animation.publish', 'animation.delete',
       'tree.list-presets', 'tree.preview-skeleton', 'tree.generate',
       'building.describe-catalog', 'building.list', 'building.get', 'building.compile', 'building.create-graph',
-      'building.add-wing', 'building.list-styles', 'building.apply-style', 'building.set-reference', 'building.save'],
+      'building.add-wing', 'building.list-styles', 'building.apply-style', 'building.set-reference', 'building.save',
+      'vfx.describe-catalog', 'vfx.list-assets', 'vfx.get-graph', 'vfx.compile', 'vfx.list-sprites',
+      'vfx.install-sprite', 'vfx.set-texture', 'vfx.render-preview', 'vfx.save-graph', 'vfx.export-bundle'],
   })
   success(await cli(['schema', 'projects.summary'], undefined, undefined, { envOrigin: origin }), {
     version: 1, command: 'projects.summary',

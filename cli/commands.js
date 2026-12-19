@@ -9,6 +9,7 @@ import { batchCommands } from './batch-operations.js'
 import { animationCommands } from './animation-operations.js'
 import { treeCommands } from './tree-operations.js'
 import { buildingCommands } from './building-operations.js'
+import { vfxCommands } from './vfx-operations.js'
 
 const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const inputSchema = (properties = {}, required = []) => ({
@@ -34,6 +35,7 @@ export const commands = {
   ...animationCommands,
   ...treeCommands,
   ...buildingCommands,
+  ...vfxCommands,
 }
 
 function invalidArgument() {
