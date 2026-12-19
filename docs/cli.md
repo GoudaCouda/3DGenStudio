@@ -23,6 +23,8 @@ The headless backend listens on loopback. Stop only affects a backend launched b
 
 If `BACKEND_START_FAILED` reports `ERR_MODULE_NOT_FOUND` in the startup log, install the checkout's runtime dependencies before retrying. A successful startup dry run validates the input and does not check dependency availability.
 
+If startup succeeds but a subsequent command returns `UNREACHABLE`, check the reported PID, log and pinned origin. Isolated shell runners may terminate background processes when an invocation ends or isolate loopback connections. Run the backend and its client commands in the same execution environment. If the runner cleans up background processes on exit, group startup, the work and shutdown in one invocation or use a persistent terminal.
+
 ComfyUI and optional Python mesh, rigging and motion services use their existing Studio settings and must be running at their configured URLs when a command needs them. Headless launch starts the Node backend; Electron's service provisioning and on-demand service launcher remain separate. Use the existing configured service or its documented platform launcher.
 
 Desktop builds include the CLI under `resources/app/cli/` (macOS uses `Contents/Resources/app/cli/`). Use the bundled Electron executable in Node mode to match its SQLite native module. For Windows PowerShell, replace the installation path if necessary.
