@@ -375,6 +375,15 @@ class InspectOptions(BaseModel):
                                       description="Check that the mesh sits on Y=0 with its pivot at the origin (props/characters).")
 
 
+class CompareOptions(BaseModel):
+    """Options for the read-only mesh comparison (`/meshes/compare`)."""
+
+    samples: int = Field(default=2048, ge=128, le=8192,
+                         description="Area-weighted surface samples in each direction.")
+    alignment: Literal["world", "center"] = "world"
+    silhouette_resolution: int = Field(default=128, ge=32, le=256)
+
+
 class SegmentOptions(BaseModel):
     """Options for Smart Segmentation (`/meshes/segment`).
 

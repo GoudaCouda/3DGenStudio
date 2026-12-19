@@ -22,8 +22,32 @@ function invalid(message) {
   return error
 }
 
+function validateCurve(value) {
+  if (value?.mode !== 'curve' || value.curve == null || Array.isArray(value.curve.keys)) return
+  const error = new StudioError('INVALID_ARGUMENT', 'cli')
+  error.message = 'A VFX curve must use curve: { keys: [...] }; a bare curve key array would be replaced with a constant.'
+  throw error
+}
+
 function graphInput({ graph }) {
   if (!Array.isArray(graph.systems)) throw invalid()
+  for (const system of graph.systems) {
+    if (!Array.isArray(system?.contexts)) continue
+    for (const context of system.contexts) {
+      if (!Array.isArray(context?.blocks)) continue
+      for (const block of context.blocks) {
+        for (const value of Object.values(block?.props ?? {})) validateCurve(value)
+      }
+    }
+  }
+  if (Array.isArray(graph.operators)) {
+    for (const operator of graph.operators) {
+      for (const value of Object.values(operator?.props ?? {})) validateCurve(value)
+    }
+  }
+  if (Array.isArray(graph.events)) {
+    for (const event of graph.events) validateCurve(event?.rate)
+  }
 }
 
 function sourceInput({ graph, assetId }) {

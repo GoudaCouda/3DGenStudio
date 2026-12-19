@@ -16,7 +16,8 @@ const workflow = {
   parameters: [{ id: '6.image', valueType: 'image' }], outputs: [{ nodeId: '7' }],
   availableInputs: [{ id: '6.image' }],
 }
-const output = { id: 77, type: 'image', name: 'Cutout', parentId: 8 }
+const output = { id: 77, assetId: 8, type: 'image', name: 'Cutout', parentId: 8 }
+const expectedOutput = { ...output, resultAssetId: 77 }
 const queuePath = '/api/comfyui/workflows/run'
 const progressPath = '/api/comfyui/workflows/progress/'
 
@@ -143,7 +144,7 @@ test('workflow result preserves explicit derivative input, parent inference, gra
   assert.equal(posts.length, 0)
   const result = await run('run', { workflowId: 9, projectId: 12, nodeId: 3, inputs: { '6.image': 8 }, tags: ['cutout'] })
   assert.equal(result.status, 'completed')
-  assert.deepEqual(result.assets, [output])
+  assert.deepEqual(result.assets, [expectedOutput])
   assert.equal(result.promptId, posts[0].id)
   assert.match(posts[0].body, /"6\.image":8/)
   assert.match(posts[0].body, /name="autoParentFromInputs"\r\n\r\ntrue/)
@@ -158,11 +159,16 @@ test('wait timeout returns prompt ID and status recovers results without queuein
   assert.equal(result.promptId, posts[0].id)
   prompts.set(result.promptId, { done: true, status: 'completed', promptId: result.promptId, result: [output] })
   const recovered = await run('status', { promptId: result.promptId, tags: ['cutout'] })
-  assert.deepEqual(recovered.result, [output])
+  assert.deepEqual(recovered.result, [expectedOutput])
   assert.deepEqual(tags, [{ add: ['cutout'] }])
   assert.equal(posts.length, 1)
   assert.equal((await run('status', { promptId: 'expired' })).status, 'unknown')
   await assert.rejects(run('status', { promptId: 'denied' }), code(1, 'ACCESS_DENIED'))
+  const temporary = { type: 'image', name: 'Unsaved', temporary: true }
+  prompts.set('temporary', { done: true, status: 'completed', promptId: 'temporary', result: [temporary] })
+  assert.deepEqual((await run('status', { promptId: 'temporary' })).result, [temporary])
+  prompts.set('single', { done: true, status: 'completed', promptId: 'single', result: output })
+  assert.deepEqual((await run('status', { promptId: 'single' })).result, expectedOutput)
 })
 
 test('lost queue response keeps the prompt ID and cancellation reports a safe error', async t => {
@@ -187,7 +193,7 @@ test('attachment failure preserves the generation result', async t => {
   const result = await run('run', { workflowId: 9, projectId: 12, nodeId: 3 })
   assert.equal(result.status, 'completed')
   assert.equal(result.promptId, posts[0].id)
-  assert.deepEqual(result.assets, [output])
+  assert.deepEqual(result.assets, [expectedOutput])
   assert.match(result.warnings[0], /placement/)
   assert.match(posts[0].body, /"6\.image":"asset:7"/)
 })

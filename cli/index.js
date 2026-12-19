@@ -17,8 +17,10 @@ const usage = [
   '',
 ].join('\n')
 
-function invalidArgument() {
-  throw new StudioError('INVALID_ARGUMENT', 'cli')
+function invalidArgument(message) {
+  const error = new StudioError('INVALID_ARGUMENT', 'cli')
+  if (message) error.message = message
+  throw error
 }
 
 function parseCommandLine() {
@@ -113,7 +115,8 @@ async function main() {
   const hasOutputControls = values.fields !== undefined || values.output !== undefined
   const hasMutationControls = values['dry-run'] !== undefined || values.confirm !== undefined
   if (positionals[0] === 'schema') {
-    if (positionals.length > 2 || values['base-url'] !== undefined ||
+    if (positionals.length > 2) invalidArgument('Use schema with a single dotted command name, for example schema vfx.compile.')
+    if (values['base-url'] !== undefined ||
         values.json !== undefined || hasOutputControls || hasMutationControls) invalidArgument()
     if (values.help) {
       if (positionals.length === 2) describe(positionals[1])
@@ -125,7 +128,10 @@ async function main() {
   }
   // Operations use separate words, while schema inspection uses dotted names.
   if (positionals.length && (!Object.hasOwn(commands, command) || positionals.join(' ') !== command.replace('.', ' '))) {
-    invalidArgument()
+    if (command === 'assets.import') {
+      invalidArgument('Use assets upload for a local file in a project or assets import-library for imports into the global library.')
+    }
+    invalidArgument('Unknown command. Run --help to list commands as separate words or schema for dotted command names.')
   }
   if (values.help || positionals.length === 0) {
     if (values.json !== undefined || hasOutputControls || hasMutationControls) invalidArgument()
@@ -133,13 +139,22 @@ async function main() {
     return
   }
   const definition = commands[command]
-  if (definition.localOnly && values['base-url'] !== undefined) invalidArgument()
+  if (definition.localOnly && values['base-url'] !== undefined) {
+    invalidArgument(`${command} uses dataRoot in --json to select the local workspace. Remove --base-url.`)
+  }
   const dryRun = values['dry-run'] === true
   const confirm = values.confirm === true
-  if ((dryRun && !definition.mutates) || (confirm && !definition.destructive)) invalidArgument()
+  if (dryRun && !definition.mutates) {
+    invalidArgument(`--dry-run applies to mutations. ${command} is read-only. Remove --dry-run.`)
+  }
+  if (confirm && !definition.destructive) {
+    invalidArgument(`--confirm applies to destructive operations. Remove --confirm from ${command}.`)
+  }
   let input = validateInput(command, await inputFrom(values.json), { dryRun, confirm })
   const destructive = definition.isDestructive?.(input) ?? definition.destructive
-  if (confirm && !destructive) invalidArgument()
+  if (confirm && !destructive) {
+    invalidArgument(`The selected ${command} operation is non-destructive. Remove --confirm. ${definition.confirmation ?? ''}`.trim())
+  }
   const { output, fields } = outputOptions(command, values)
   if (dryRun && (fields || output !== 'json')) invalidArgument()
   if (definition.prepare) input = await definition.prepare(input)

@@ -9316,21 +9316,19 @@ async function proxyMeshToolJson(operationPath, req, res, {
   baseUrlBuilder = buildMeshToolsBaseUrl,
   serviceLabel = 'Mesh Tools',
   failureLabel = 'Mesh tool',
+  fields = ['meshFile'],
 } = {}) {
-  const meshFile = req.file;
-  if (!meshFile?.buffer?.length) {
-    return res.status(400).json({ error: 'meshFile is required' });
+  const form = new FormData();
+  for (const field of fields) {
+    const upload = field === 'meshFile' && req.file ? req.file : req.files?.[field]?.[0];
+    if (!upload?.buffer?.length) return res.status(400).json({ error: `${field} is required` });
+    form.append(field, new Blob([upload.buffer], { type: upload.mimetype || 'model/gltf-binary' }),
+      upload.originalname || `${field}.glb`);
   }
 
   const settings = await getSettings();
   const baseUrl = baseUrlBuilder(settings);
 
-  const form = new FormData();
-  form.append(
-    'meshFile',
-    new Blob([meshFile.buffer], { type: meshFile.mimetype || 'model/gltf-binary' }),
-    meshFile.originalname || 'mesh.glb',
-  );
   if (typeof req.body?.options === 'string' && req.body.options.length) {
     form.append('options', req.body.options);
   }
@@ -9401,6 +9399,16 @@ app.post('/api/meshes/inspect', meshToolsUpload.single('meshFile'), async (req, 
   } catch (err) {
     console.error('Game-Ready check proxy failed:', err);
     if (!res.headersSent) res.status(500).json({ error: err.message || 'Game-Ready check failed' });
+  }
+});
+
+// Compare two mesh versions without generating or saving an asset.
+app.post('/api/meshes/compare', meshToolsUpload.fields([{ name: 'meshFile', maxCount: 1 }, { name: 'sourceFile', maxCount: 1 }]), async (req, res) => {
+  try {
+    await proxyMeshToolJson('/meshes/compare', req, res, { fields: ['meshFile', 'sourceFile'], failureLabel: 'Mesh comparison' });
+  } catch (err) {
+    console.error('Mesh comparison proxy failed:', err);
+    if (!res.headersSent) res.status(500).json({ error: err.message || 'Mesh comparison failed' });
   }
 });
 

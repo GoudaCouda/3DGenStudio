@@ -67,7 +67,7 @@ export function registerSettingsOperations(registerOperation, { api }) {
 
   registerOperation('update_settings', {
     title: 'Update settings',
-    description: 'Update app settings. The object is DEEP-MERGED into the current settings, so pass only the keys you want to change — e.g. {"comfyui": {"url": "http://127.0.0.1:8188"}} or {"apis": {"meshtools": {"url": "http://127.0.0.1:8200"}}}. Call get_settings first to see the exact shape. Credentials CANNOT be written through MCP: any key that looks like an api key, secret, token, password, or credential is refused, because reads are redacted and a round trip would otherwise overwrite a real key with the redaction placeholder. Set those in the app\'s Settings dialog instead. Returns the merged settings, redacted.',
+    description: 'Update app settings. The object is DEEP-MERGED into the current settings, so pass only the keys you want to change — e.g. {"apis": {"comfyui": {"url": "http://127.0.0.1", "port": "8188"}}} or {"apis": {"meshtools": {"url": "http://127.0.0.1", "port": "8200"}}}. Call get_settings first to see the exact shape. Credentials CANNOT be written through MCP: any key that looks like an api key, secret, token, password, or credential is refused, because reads are redacted and a round trip would otherwise overwrite a real key with the redaction placeholder. Set those in the app\'s Settings dialog instead. Returns the merged settings, redacted.',
     inputSchema: {
       settings: z.record(z.string(), z.any()).describe('Partial settings object, deep-merged into the current settings.')
     }

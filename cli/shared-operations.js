@@ -22,7 +22,12 @@ export function parseOperationInput(operation, input) {
   const result = operation.schema.safeParse(input)
   if (!result.success) {
     const error = new StudioError('INVALID_ARGUMENT', operation.name)
-    error.issues = result.error.issues.slice(0, 20).map(({ path, code }) => ({ path, code }))
+    error.issues = result.error.issues.slice(0, 20).map(({ path, code, keys }) => ({
+      path, code,
+      ...(code === 'unrecognized_keys' ? {
+        keys: keys.slice(0, 20).map(key => key.length > 200 ? key.slice(0, 200) + '…' : key),
+      } : {}),
+    }))
     throw error
   }
   return result.data

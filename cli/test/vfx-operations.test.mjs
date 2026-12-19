@@ -88,6 +88,22 @@ test('catalog and inline compiler run offline and saved effects compile through 
   await assert.rejects(run('compile', { graph, assetId: 42 }, origin), fails(1, 'INVALID_ARGUMENT'))
 })
 
+test('inline curve authoring rejects a bare key array instead of silently normalizing it to a constant', async t => {
+  const invalidGraph = structuredClone(graph)
+  const curve = invalidGraph.systems.flatMap(system => system.contexts).flatMap(context => context.blocks)
+    .find(block => block.type === 'update.sizeOverLife').props.scale
+  curve.curve = curve.curve.keys
+  const { origin, requests } = await backend(t)
+  await assert.rejects(run('compile', { graph: invalidGraph }, origin), error => {
+    assert.equal(error.code, 1)
+    assert.match(JSON.parse(error.stderr).message, /curve.*keys/)
+    return true
+  })
+  await assert.rejects(run('save-graph', { graph: invalidGraph }, origin, '--dry-run'), fails(1, 'INVALID_ARGUMENT'))
+  assert.deepEqual(requests, [])
+  assert.equal((await run('compile', { graph }, origin)).ok, true)
+})
+
 test('sprite installation is idempotent and texture references update both slot and block', async t => {
   const { origin, writes, requests } = await backend(t)
   assert.equal((await run('list-sprites', {}, origin)).assets[0].installed, false)

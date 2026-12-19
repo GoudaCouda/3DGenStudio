@@ -72,6 +72,30 @@ test('CLI dry runs reject unsafe arguments and require confirmation only for rep
   assert.deepEqual(requests, [])
 })
 
+test('mesh compare forwards two exact project assets and returns a read-only report', async t => {
+  const report = {
+    source: { faces: 4 }, target: { faces: 4 },
+    alignment: { mode: 'center', targetTranslation: [0, 0, 0] },
+    surface: { samplesPerDirection: 256, sourceToTarget: { distance: { p95: 0 } } },
+    silhouette: { resolution: 64, views: { xy: { iou: 1 } } },
+    limitations: ['Sampled measurements'],
+  }
+  const { origin, requests } = await studio(t, async (req, res, form) => {
+    assert.equal(req.url, '/api/meshes/compare')
+    assert.deepEqual(Buffer.from(await form.get('meshFile').arrayBuffer()), original)
+    assert.deepEqual(Buffer.from(await form.get('sourceFile').arrayBuffer()), original)
+    assert.deepEqual(JSON.parse(form.get('options')), { samples: 256, alignment: 'center', silhouette_resolution: 64 })
+    return json(res, report)
+  })
+  const compareInput = { ...input, sourceAssetId: 9, options: { samples: 256, alignment: 'center', silhouette_resolution: 64 } }
+  assert.deepEqual(await run(origin, 'compare', compareInput), {
+    ...report, projectId: 12, assetId: 7, assetName: 'Sample', sourceAssetId: 9, sourceAssetName: 'Source',
+  })
+  await assert.rejects(run(origin, 'compare', { ...compareInput, options: { samples: 8193 } }), fails(1, 'INVALID_ARGUMENT'))
+  await assert.rejects(run(origin, 'compare', { ...compareInput, sourceAssetId: 0 }), fails(1, 'INVALID_ARGUMENT'))
+  assert.deepEqual(requests.filter(request => request.startsWith('POST ')), ['POST /api/meshes/compare'])
+})
+
 test('typed and generic operations share multipart requests, SSE and version saves', async t => {
   const writes = []
   const { origin } = await studio(t, async (req, res, form) => {
@@ -147,16 +171,18 @@ test('LOD, FBX, collision and bake preserve bytes and the correct output asset k
 test('inspection reports CLI fixes, parts use the real worker, and stream errors prevent saves', async t => {
   const saves = []
   const { origin } = await studio(t, (req, res, form) => {
-    if (req.url.endsWith('/inspect')) return json(res, { checks: [{ fix: 'ground_pivot' }] })
+    if (req.url.endsWith('/inspect')) return json(res, { checks: [{ fix: 'ground_pivot' }, { fix: 'optimize', id: 'tri_count' }] })
     if (req.url.endsWith('/editor/save')) {
       saves.push(form.get('saveMode'))
       return json(res, { asset: { ...mesh, id: 71 } })
     }
     return stream(res, { type: 'error', detail: 'Private service detail' })
   })
-  const report = await run(origin, 'inspect')
+  const report = await run(origin, 'inspect', { ...input, options: { tri_budget: 40000 } })
   assert.equal(report.checks[0].fixCommand, 'mesh.move-pivot')
   assert.deepEqual(report.checks[0].fixArgs, { mode: 'ground_pivot' })
+  assert.equal(report.checks[1].fixCommand, 'mesh.optimize')
+  assert.deepEqual(report.checks[1].fixArgs, { options: { target_faces: 40000 } })
   const parts = await run(origin, 'describe')
   assert.equal(parts.parts[0].id, 0)
   const edit = await run(origin, 'edit-parts', { ...input, by: parts.by, transform: [{ parts: [0], translate: [1, 0, 0] }] })

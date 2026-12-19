@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from ..config import MAX_UPLOAD_BYTES
 from ..meshio import (export_mesh, load_mesh, load_mesh_vertex_normals, load_scene,
                       mesh_stats, scene_to_mesh)
-from ..schemas import (AutoRetopoOptions, AutoUvOptions, BakeOptions, CollisionOptions,
+from ..schemas import (AutoRetopoOptions, AutoUvOptions, BakeOptions, CollisionOptions, CompareOptions,
                        ImpostorOptions,
                        ConvertOptions, FitOptions, FlattenOptions, HiddenFaceOptions, InspectOptions,
                        RepairOptions, SegmentOptions, ShapeSkeletonOptions)
@@ -43,6 +43,7 @@ from ..services.collision import run_collision
 # first needed; it takes a plain Scene and knows nothing about trees.
 from ..services.treegen.impostor import bake_impostor
 from ..services.convert_fbx import run_convert_fbx
+from ..services.compare import run_compare
 from ..services.inspect import run_inspect
 from ..services.mesh_thumbnail import render_mesh_thumbnail
 from ..services.repair import run_repair
@@ -67,12 +68,12 @@ def _parse_options(raw: str | None, model):
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
 
-async def _read_upload(mesh_file: UploadFile) -> bytes:
+async def _read_upload(mesh_file: UploadFile, field: str = "meshFile") -> bytes:
     data = await mesh_file.read()
     if not data:
-        raise HTTPException(status_code=400, detail="meshFile is empty.")
+        raise HTTPException(status_code=400, detail=f"{field} is empty.")
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="meshFile exceeds the maximum allowed size.")
+        raise HTTPException(status_code=413, detail=f"{field} exceeds the maximum allowed size.")
     return data
 
 
@@ -451,6 +452,30 @@ async def inspect(
         return await run_in_threadpool(run_inspect, scene, mesh, opts)
     except Exception as exc:  # noqa: BLE001 — surface as a clean HTTP error
         raise HTTPException(status_code=500, detail=f"Game-Ready check failed: {exc}") from exc
+
+
+@router.post("/compare")
+async def compare(
+    meshFile: UploadFile = File(...),
+    sourceFile: UploadFile = File(...),
+    options: str | None = Form(None),
+) -> dict:
+    """Compare a target mesh against an original and return plain JSON metrics."""
+    opts = _parse_options(options, CompareOptions)
+    target_data = await _read_upload(meshFile)
+    source_data = await _read_upload(sourceFile, "sourceFile")
+
+    def run():
+        source_scene = load_scene(source_data, sourceFile.filename or "source.glb")
+        target_scene = load_scene(target_data, meshFile.filename or "mesh.glb")
+        return run_compare(source_scene, target_scene, opts)
+
+    try:
+        return await run_in_threadpool(run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Mesh comparison failed: {exc}") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Mesh comparison failed: {exc}") from exc
 
 
 @router.post("/thumbnail")

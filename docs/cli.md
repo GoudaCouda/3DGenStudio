@@ -13,10 +13,12 @@ node cli/index.js --base-url http://127.0.0.1:3001 projects list
 node cli/index.js backend stop --confirm
 ```
 
-Pin the returned origin for subsequent commands. The backend requires the repository's runtime dependencies (`npm install`) and uses the local SQLite workspace. `dataRoot` selects the absolute directory that contains `data/`. It defaults to `GENSTUDIO_DATA_ROOT`, an existing checkout or desktop workspace, then the checkout directory. Set an explicit `dataRoot` to choose a different workspace or reuse the desktop data directory when the app is closed. `port` defaults to `PORT` or 3001. A port collision requires a different port. Use the same data root when stopping.
+Pin the returned origin for subsequent connected commands. The backend requires the repository's runtime dependencies (`npm install`) and uses the local SQLite workspace. `dataRoot` selects the absolute directory that contains `data/`. It defaults to `GENSTUDIO_DATA_ROOT`, an existing checkout or desktop workspace, then the checkout directory. Set an explicit `dataRoot` to choose a different workspace or reuse the desktop data directory when the app is closed. `port` defaults to `PORT` or 3001. A port collision requires a different port. Use the same data root when stopping. `backend start` and `backend stop` are local lifecycle commands that select a workspace by `dataRoot`. Omit `--base-url` on both, even for dry runs. Use the returned origin only for subsequent connected operations.
 
 ```sh
 node cli/index.js backend start --json '{"dataRoot":"/absolute/workspace","port":3002,"timeoutSeconds":60}'
+node cli/index.js --base-url http://127.0.0.1:3002 projects list
+node cli/index.js backend stop --json '{"dataRoot":"/absolute/workspace"}' --confirm
 ```
 
 The headless backend listens on loopback. Stop only affects a backend launched by the CLI, requires `--confirm`, and should be used after active generation and batch work finish. Stop the headless backend before opening the desktop app against that same workspace. Startup and shutdown leave the workspace intact. Logs are written to `logs/headless-backend.log` under the selected root. An interrupted startup can leave `data/headless-start.lock`; verify the recorded launcher PID and `data/runtime.json` before clearing a stale lock.
@@ -70,7 +72,7 @@ node cli/index.js schema
 node cli/index.js schema assets.list
 ```
 
-Help and schema commands work with Studio closed. The schema catalog returns a version and command names. A command schema returns the version, dotted command name, input JSON Schema, supported output fields and formats, and whether the command mutates state. Inspect the relevant schema before constructing a request.
+Help and schema commands work with Studio closed. The schema catalog (`schema` without arguments) returns a version and command names. A command schema returns the version, dotted command name, input JSON Schema, supported output fields and formats, and whether the command mutates state. Inspect the relevant dotted command schema before constructing a request.
 
 | Command | JSON input | Result |
 | --- | --- | --- |
@@ -83,13 +85,13 @@ Help and schema commands work with Studio closed. The schema catalog returns a v
 | `projects export` | `{"projectId":123,"folder":"/absolute/destination"}` | Bundle folder and counts |
 | `projects import` | `{"folder":"/absolute/bundle"}` | Imported project |
 | `settings get` | `{}` | Redacted settings |
-| `settings update` | `{"settings":{"comfyui":{"url":"http://127.0.0.1:8188"}}}` | Merged, redacted settings |
+| `settings update` | `{"settings":{"apis":{"comfyui":{"url":"http://127.0.0.1","port":"8188"}}}}` | Merged, redacted settings |
 | `system stats` | `{}` | CPU, RAM and GPU statistics |
 | `projects summary` | `{"id":123}` | Project identity and unique linked asset ID/type pairs |
 | `assets list` | `{"projectId":123,"includeChildren":true}` | Scoped asset ID/type pairs, in server row order |
 | `assets library` | `{}` | Separate shared library inventory |
 
-Project and asset IDs are positive safe integers. The optional boolean `includeChildren` requests linked edits and versions as additional rows. The summary requests them automatically and counts each linked ID once. The shared library groups entries into `images`, `meshes`, `brushes`, `trees`, `vfx` and `buildings`. Its string display ID and numeric `assetId` identify an item, and its name may be present.
+Project and asset IDs are positive safe integers. By default, `assets list` returns compact ID/type rows for top-level assets. Set `includeChildren:true` to request linked edits and versions as additional rows, including linked children whose parents are outside the project. Set `detail:"full"` for full records with nested edits/versions and URLs. `projects summary` automatically includes linked derivatives and counts each linked ID once. The shared library groups entries into `images`, `meshes`, `brushes`, `trees`, `vfx` and `buildings`. Its string display ID and numeric `assetId` identify an item, and its name may be present.
 
 ## Project and settings changes
 
@@ -103,6 +105,11 @@ Update accepts a partial object containing name, description or status.
 Before changes, use the command schema and `--dry-run` to validate the
 payload offline. The result describes the intended side effect and marks
 backend checks as unverified. A dry run makes no requests or file writes.
+Use `--dry-run` only for commands whose schema has `mutates:true`. Run
+read-only commands, including `animation preview`, `tree preview-skeleton`
+and `vfx render-preview`, directly. Use `--confirm` only for the specific
+destructive action that requires it, such as deletion, restart, replacement
+or overwriting a saved graph. Creating a new VFX asset needs no confirmation.
 
 ```powershell
 '{"name":"Props","preset":"graph"}' | node cli/index.js projects create --json - --dry-run
@@ -120,7 +127,9 @@ Device namespaces are refused.
 
 Settings reads and update results redact credential values. Updates deep-merge
 the supplied settings object and refuse credential-looking keys at any depth.
-Set credentials in Studio's Settings dialog. New broad object operations
+Set credentials in Studio's Settings dialog. For an external ComfyUI service,
+set its base URL and port separately under `settings.apis.comfyui` as shown
+above, then verify the merged settings before running a workflow. New broad object operations
 emit JSON without field selection. A mutation failure should be investigated
 before deciding whether another request is needed.
 
@@ -171,8 +180,8 @@ hits with projects, tags and URLs.
 
 Link prefers an existing numeric asset ID; the alternative `filename` identifies
 a stored library file. Set `cascadeChildren:true` to link descendants too.
-Unlink cascades by default. Upload attaches a new asset to the selected project.
-Library import leaves files in the shared library and infers types unless
+Unlink cascades by default. To import a local file into a project, use `assets upload`.
+To import local files into the shared library, use `assets import-library`. It infers types unless
 `assetType` is supplied (brushes must be PNG). Local uploads and imports read
 absolute paths accessible to the CLI. Download writes the full original file on
 the Studio host and returns the destination, written names and number of bytes.
@@ -196,7 +205,7 @@ when resizing. The checkerboard is a preview backdrop. Use download for original
 bytes or when previewing fails. MCP callers receive image content directly via
 `view_asset`.
 
-Use `--dry-run` on writes, including view and download, before execution.
+Use `--dry-run` on mutations, including `assets view` and `assets download`, before execution.
 A dry run performs local validation without making requests or writing files.
 Permanent deletion requires `--confirm`. Library deletion defaults to
 `force:false`. If linked entries block deletion, obtaining explicit approval
@@ -207,6 +216,8 @@ links before confirming.
 ## Graph and Kanban
 
 Run `node cli/index.js schema graph.connect-nodes` or `node cli/index.js schema cards.move` for exact inputs. The `graph` group reads the graph, creates, updates, moves and deletes nodes, and connects or disconnects edges. The `cards` group lists, creates, moves and deletes Kanban cards, and lists, creates, updates and deletes card attributes. Graph and card reads require a project ID. Card commands preserve numeric IDs and string keys returned by Studio. Node, card and attribute deletions require `--confirm`. See the [graph and Kanban reference](../skills/3dgenstudio/references/graph-cards.md) for selection and wiring guidance.
+
+`assets link` establishes project membership only. `cards create` creates an empty Kanban card, and `graph update-node` edits a Graph page node. There is currently no general command to attach an existing asset to an existing Kanban card. Read `cards list-attributes` with `projectId` to list the project's attribute definitions.
 
 ## ComfyUI workflows
 
@@ -222,6 +233,8 @@ Replace the example IDs and parameter key with values from Studio. File-valued p
 Use `--dry-run` for local validation without queueing. Import validates and parses the supplied local file or inline graph before discovery, including during a dry run. Saved workflow compatibility, server-side file access and service availability are checked during execution. Inspection and import accept one source, either `workflowJson` or an absolute local `.json` or `.3dgw` file. Import uses the selected outputs or the bundle's configuration.
 
 If the wait expires, the run returns `status:"running"` and a `promptId`. A lost queue response or progress stream can also carry a `promptId` in the error object on stderr. Query `workflows status` with `{"promptId":"<returned-id>"}` on the same Studio origin. Supply the original `tags` if they still need applying. A missing or expired server snapshot returns `unknown`. Check project assets and graph placement before requeueing. A status call can fetch results and apply tags but does not replay graph placement. The server's saved asset links and parent relationships can still be inspected. If generation completed but placement could not be confirmed, the run returns its assets with a warning.
+
+For persisted outputs from `workflows run` and `workflows status`, use each entry's `resultAssetId` to select the exact newly saved asset for follow-up input, view, download or tagging. The original response fields are also retained. On a derivative, `id` identifies the new edit/version, while `assetId` may identify the parent (`parentId`). Verify the result in `assets list` with `includeChildren:true` and `detail:"full"`.
 
 ## Provider generation and editing
 
@@ -242,6 +255,15 @@ A built-in mesh generation that reaches its wait limit or uses `submitOnly:true`
 
 Start with `mesh inspect` for mesh-readiness checks, or `mesh describe` for numbered parts and a PNG preview. Inspection includes a `fixCommand` and `fixArgs` where Studio has a corresponding tool. For part edits, pass the same `by` and `minPart` values used to describe the mesh. Read the returned part IDs again after each edit.
 
+When preserving an original mesh during refinement, run the read-only `mesh compare` with the exact target version as `assetId` and the original as `sourceAssetId` in the same project. Inspect the schema for the `options` fields `samples`, `alignment` (`world` or `center`) and `silhouette_resolution`. World alignment preserves positional differences. Center alignment translates the bounding-box centers into alignment. Both modes preserve orientation and scale.
+
+```sh
+node cli/index.js schema mesh.compare
+printf '%s\n' '{"projectId":12,"assetId":9,"sourceAssetId":8,"options":{"alignment":"center"}}' | node cli/index.js mesh compare --json -
+```
+
+Use sampled bidirectional surface distances, geometric normal angular deviation, UV correspondence where available, and orthographic silhouette overlap to assess shape preservation. Read the reported alignment, sampling and limitations with the measurements. Use `mesh inspect` on the target for readiness checks. These geometric estimates cannot establish semantic fidelity or texture appearance. Use the PNG from `mesh describe` for numbered geometry, `assets view` for an available saved mesh thumbnail, or a rendered viewport screenshot when visual evidence is needed.
+
 ```sh
 node cli/index.js schema mesh.optimize
 printf '%s\n' '{"projectId":12,"assetId":8,"options":{"simplify_ratio":0.5}}' | node cli/index.js mesh optimize --json - --dry-run
@@ -253,7 +275,7 @@ Use the typed `mesh` commands for UV unwrap, retopology, repair, optimization, p
 
 Mesh exports write to the CLI machine and protect existing files. A multi-file export can write earlier files before it encounters an error. If project outputs were already saved, the CLI returns those assets with a warning for the failed folder export. Inspect the project and folder before retrying. The `preview.path` from mesh parts commands points to a local temporary PNG.
 
-Optimization, LODs, pivot moves and rig transfer run in Studio’s backend. The Python mesh-tools service handles inspection, UVs, retopology, repair, bake, collision and FBX conversion. Auto-rigging uses the separate rigging service. See the [mesh-processing reference](../skills/3dgenstudio/references/mesh-processing.md) for operation order and result checks.
+Optimization, LODs, pivot moves and rig transfer run in Studio’s backend. The Python mesh-tools service handles inspection, comparison, UVs, retopology, repair, bake, collision and FBX conversion. Auto-rigging uses the separate rigging service. See the [mesh-processing reference](../skills/3dgenstudio/references/mesh-processing.md) for operation order and result checks.
 
 ## Batch projects
 
@@ -266,7 +288,7 @@ node cli/index.js schema batch.run
 printf '%s\n' '{"projectId":12,"groups":[2],"stages":[3],"mode":"restart"}' | node cli/index.js batch run --json - --dry-run
 ```
 
-`batch run` defaults to `continue`, reusing completed cells as inputs to downstream stages. A restart requires `--confirm`. Supply group and stage names or 1-based positions to limit a restart. A filtered restart keeps the existing grid and regenerates the selected cells. A full restart starts a new grid and retains older project assets. Check downstream dependencies if changed outputs should be propagated.
+`batch run` defaults to `continue`, reusing completed cells as inputs to downstream stages. Changing row inputs and then continuing keeps existing completed outputs. A restart requires `--confirm`. Supply group and stage names or 1-based positions to limit a restart. A filtered restart keeps the existing grid and regenerates the selected cells. A full restart starts a new grid and retains older project assets. Check downstream dependencies if changed outputs should be propagated. The returned cell statuses and `assetId` values verify which outputs were kept or regenerated. Inspect the exact saved results with `mesh inspect` or export when a cell does not report achieved triangle counts or other operation metrics.
 
 Use one runner per project at a time. The CLI checks for an active Batch page run and in-flight batch cards before starting or editing. These checks do not reserve the project across simultaneous clients. `maxSeconds` limits when the CLI starts additional cells. A built-in action in flight can finish beyond that budget. For a timed-out or uncertain ComfyUI cell, check the returned `promptId` with `workflows status`, then inspect the saved results before resuming. When the cell has no linked result, the CLI can recover a saved output with that cell’s metadata and attempt to link it on continue. A missing progress snapshot is inconclusive.
 
@@ -281,7 +303,7 @@ node cli/index.js schema animation.preview
 printf '%s\n' '{"projectId":12,"assetId":8,"clip":"Idle","frames":4}' | node cli/index.js animation preview --json -
 ```
 
-`animation preview` accepts exactly one of `pose`, `spec`, or a stored `clip`. Open the returned local PNG in `preview.path` and check any motion diagnostics before saving. `animation save` bakes a spec into the GLB and preserves other clips. It replaces a clip with the same name in the output version. `animation list` with a clip `name` returns its saved spec when available. `animation list-motion-library` lists retargeting sources, `animation publish` copies a clip into Studio’s custom library, and `animation delete` removes one clip with `--confirm`.
+`animation preview` accepts exactly one of `pose`, `spec`, or a stored `clip`. Run preview directly without `--dry-run`. Check the returned motion diagnostics before saving and consult the local PNG in `preview.path` for timing or appearance the diagnostics do not establish. `animation save` bakes a spec into the GLB and preserves other clips. It replaces a clip with the same name in the output version. `animation list` with a clip `name` returns its saved spec when available. `animation list-motion-library` lists retargeting sources, `animation publish` copies a clip into Studio’s custom library, and `animation delete` removes one clip with `--confirm`.
 
 To export, choose the saved version ID. Use `mesh export` for the GLB with its embedded clips or `mesh convert-fbx` for Blender conversion with animation takes. Both write to the CLI machine and protect existing files.
 
@@ -294,7 +316,7 @@ printf '%s\n' '{"preset":"oak","seed":208}' | node cli/index.js tree preview-ske
 printf '%s\n' '{"preset":"oak","seed":208,"save":false}' | node cli/index.js tree generate --json -
 ```
 
-`tree preview-skeleton` returns branch polylines, radii, bounds, and the resolved spec. Default quality is 0.2 for fast iteration. Use `quality:1` when you need the generation-resolution skeleton. Pass the returned `spec` into generation to reuse the exact shape settings. A full spec takes precedence over the preset. Explicit `seed` and sparse `overrides` change the supplied base, with the explicit seed taking precedence over a seed in the spec.
+`tree preview-skeleton` returns branch polylines, radii, bounds, and the resolved spec. Default quality is 0.2 for fast iteration. Use `quality:1` when you need the generation-resolution skeleton. Pass the returned `spec` into generation to reuse the exact shape settings. A full spec takes precedence over the preset. Explicit `seed` and sparse `overrides` change the supplied base, with the explicit seed taking precedence over a seed in the spec. Use the command schema for supported sparse `overrides` keys, such as `{"crown":{"radius_ratio":0.4}}`. For other TreeSpec fields, edit the complete spec returned by the selected preset or preview and pass it as `spec`.
 
 `tree generate` saves a GLB to the selected project or to the global library when `projectId` is omitted. Use `save:false` for resolved settings and mesh statistics without creating an asset. The saved asset includes the TreeSpec in `metadata.treeSpec`, and `savedAsset.url` serves the GLB. Use `mesh export` to copy a project-linked tree to a local folder.
 
@@ -324,11 +346,11 @@ After reviewing the compilation, reuse `$payload` with the selected Studio origi
 
 ## Procedural VFX
 
-Use `vfx describe-catalog` to discover block, operator and context definitions, including value modes and engine support. Narrow by `context`, `search`, `include` and `detail`. Read a saved document with `vfx get-graph`. The compiler runs offline for inline graphs and accepts a saved `assetId` when connected to Studio.
+Use `vfx describe-catalog` to discover block, operator and context definitions, including value modes and engine support. Narrow by `context`, `search`, `include` and `detail`. Read the [VFX graph document schema](VFX_GRAPH_SCHEMA.md) before authoring a graph. Block properties in curve mode use `{"mode":"curve","v":1,"curve":{"keys":[{"t":0,"v":1},{"t":1,"v":0}]}}`. Read a saved document with `vfx get-graph`. The compiler runs offline for inline graphs and accepts a saved `assetId` when connected to Studio. Review the normalized signature and diagnostics to check that authored properties compiled as intended.
 
 `vfx list-sprites` lists bundled sprites and meshes. Install a file with `vfx install-sprite` to get its library asset ID. Repeated installs reuse the existing asset. Use `vfx set-texture` with a graph, slot and asset ID to change the reference table. Supply `blockId` and optionally `prop` to connect the block property to that slot in the same edit.
 
-`vfx render-preview` accepts either a graph or a saved asset ID. Pass `filmstrip:true` to render several moments into one PNG. The response includes local paths in `previews`, the frame times, alive/drawn/clipped counts and diagnostics. This is Studio's CPU preview with simplified particles, so texture appearance, trail rendering and mesh particles need the editor viewport for verification.
+`vfx render-preview` requires a running Studio backend even with an inline graph. It is read-only and accepts either a graph or a saved asset ID. Pass `filmstrip:true` to render several moments into one PNG. The response includes local paths in `previews`, the frame times, alive/drawn/clipped counts and diagnostics. This is Studio's CPU preview with simplified particles, so texture appearance, trail rendering and mesh particles need the editor viewport for verification.
 
 Use `vfx compile` before `vfx save-graph`. The latter stores the document and its reference digest in the global library. A compilation error requires `allowIncomplete:true` to save the incomplete effect. Overwriting a saved effect requires its `assetId` and `--confirm`. The editor produces the thumbnail when it opens and saves the effect.
 
@@ -364,7 +386,7 @@ The first three explicit targets are authoritative. Runtime files supply valid l
 
 ## Errors and exit status
 
-Failure emits a JSON object on stderr with `code`, `operation`, `message` and HTTP `status` when available. Schema validation failures can include `issues` with input field paths and validation codes.
+Failure emits a JSON object on stderr with `code`, `operation`, `message` and HTTP `status` when available. Schema validation failures can include `issues` with input field paths and validation codes, including the offending key names for unrecognized object properties.
 
 | Exit | Interpretation |
 | --- | --- |

@@ -54,6 +54,15 @@ function validateRun(input) {
   for (const file of Object.values(input.fileInputs ?? {})) localSource(file)
 }
 
+// A saved edit/version has its own id; the legacy assetId can refer to its
+// parent. Leave the upstream fields intact and expose an unambiguous result ID.
+function identifyResults(assets) {
+  const identify = asset => asset?.temporary !== true && Number.isSafeInteger(asset?.id) && asset.id > 0
+    ? { ...asset, resultAssetId: asset.id }
+    : asset
+  return Array.isArray(assets) ? assets.map(identify) : identify(assets)
+}
+
 async function runWorkflow(input, execute) {
   let promptId
   let completed
@@ -62,7 +71,9 @@ async function runWorkflow(input, execute) {
       onWorkflowSubmitting(id) { promptId = id },
       onWorkflowCompleted(outcome) { completed = outcome },
     })
-    if (result.status !== 'running') return result
+    if (result.status !== 'running') {
+      return Array.isArray(result.assets) ? { ...result, assets: identifyResults(result.assets) } : result
+    }
     return {
       ...result,
       note: 'The run is still active. Use workflows status with this promptId and any requested tags. Check the project and graph for saved results before retrying.',
@@ -71,7 +82,7 @@ async function runWorkflow(input, execute) {
     if (error instanceof WorkflowInputError) invalid()
     if (completed) {
       return {
-        status: 'completed', ...completed, ...(input.tags?.length ? { tags: input.tags } : {}),
+        status: 'completed', ...completed, assets: identifyResults(completed.assets), ...(input.tags?.length ? { tags: input.tags } : {}),
         warnings: ['Studio finished generation, but result placement or tagging could not be confirmed. Check the project and graph before making further changes.'],
       }
     }
@@ -110,7 +121,7 @@ export const workflowCommands = {
   }),
   'workflows.run': workflow('run_workflow', {
     validate: validateRun, sideEffect: 'Queue a ComfyUI run and save outputs according to the request',
-    description: 'Run a saved ComfyUI workflow. List it by ID first to discover parameter IDs. Pass project asset IDs or explicit local file inputs, and optional graph node or Kanban card targets. Use workflows.status to recover by promptId.',
+    description: 'Run a saved ComfyUI workflow. List it by ID first to discover parameter IDs. Pass project asset IDs or explicit local file inputs, and optional graph node or Kanban card targets. Use each saved output’s resultAssetId for subsequent operations; the legacy assetId can identify its parent. Use workflows.status to recover by promptId.',
     outputFields: ['status', 'promptId', 'assets', 'tags', 'warnings', 'note', 'nodeAttachment', 'taggedAssets', 'tagWarnings'],
     run: (_studio, input, execute) => runWorkflow(input, execute),
   }),
@@ -119,11 +130,14 @@ export const workflowCommands = {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(promptId)) invalid()
     },
     sideEffect: 'Read the current progress snapshot and optionally apply tags to completed outputs',
-    description: 'Check a ComfyUI run by promptId. Optional tags are applied only to saved results. A missing or expired snapshot returns unknown.',
+    description: 'Check a ComfyUI run by promptId. Use each saved result’s resultAssetId for subsequent operations. Optional tags are applied only to saved results. A missing or expired snapshot returns unknown.',
+    outputFields: ['promptId', 'timestamp', 'status', 'progressPercent', 'detail', 'currentNodeLabel', 'done', 'result', 'tags', 'taggedAssets', 'tagWarnings', 'note'],
     async run(_studio, input, execute) {
       const result = await execute(input, { reportWorkflowStatusError: error =>
         error instanceof StudioError && error.code !== 'NOT_FOUND' })
-      if (result.status !== 'unknown') return result
+      if (result.status !== 'unknown') {
+        return result.result ? { ...result, result: identifyResults(result.result) } : result
+      }
       return { ...result, note: 'Studio has no current progress snapshot. Check the project assets and graph before considering a new run.' }
     },
   }),

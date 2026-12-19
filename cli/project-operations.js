@@ -4,6 +4,7 @@ import { registerProjectOperations, projectUpdates } from '../mcp/tools/projects
 import { registerSettingsOperations, validateSettingsUpdate } from '../mcp/tools/settings.js'
 import { sharedCommands } from './shared-commands.js'
 import { validateProject, validateProjects } from './inventory.js'
+import { StudioError } from './studio.js'
 
 const project = sharedCommands(registerProjectOperations, ['projectId'])
 const settings = sharedCommands(registerSettingsOperations)
@@ -40,8 +41,15 @@ export const projectCommands = {
   'projects.import': project('import_project', { validate: ({ folder }) => absoluteFolder(folder), sideEffect: 'Create a project from a bundle' }),
   'settings.get': settings('get_settings'),
   'settings.update': settings('update_settings', {
-    description: 'Deep-merge a partial settings object and return the merged settings with secrets redacted. Credential fields are refused. Set credentials in the Studio Settings dialog.',
-    validate: ({ settings }) => validateSettingsUpdate(settings),
+    description: 'Deep-merge a partial settings object and return the merged settings with secrets redacted. Configure ComfyUI under settings.apis.comfyui with separate url and port values. Credential fields are refused. Set credentials in the Studio Settings dialog.',
+    validate: ({ settings }) => {
+      if (Object.hasOwn(settings, 'comfyui')) {
+        const error = new StudioError('INVALID_ARGUMENT', 'cli')
+        error.message = 'Configure ComfyUI under settings.apis.comfyui, with separate url and port values.'
+        throw error
+      }
+      validateSettingsUpdate(settings)
+    },
     sideEffect: 'Merge changes into Studio settings',
   }),
   'system.stats': settings('get_system_stats'),

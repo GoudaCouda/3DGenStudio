@@ -87,6 +87,8 @@ files:
   - cli/**/*.js
   - skills/3dgenstudio/**/*
   - docs/cli.md
+  - docs/VFX_GRAPH_SCHEMA.md
+  - docs/VFX_EXPORT_BUNDLE.md
   # The VFX contract: document schema, block catalog, compiler and IR. server.js
   # imports it to validate an imported .vfx.json and to build an export bundle,
   # and src/ imports the same modules so the editor and the backend cannot
@@ -175,6 +177,7 @@ files:
   - plugins/unity/3dgenstudio-vfx-import.unitypackage
   - python-server/**/*
   - "!python-server/.venv/**"
+  - "!python-server/tests/**"
   - "!python-server/**/__pycache__/**"
   - "!python-server/*.log"
   # The quad remesher's SOURCE and local build tree (fetched upstream sources +

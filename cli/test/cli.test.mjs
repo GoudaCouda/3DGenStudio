@@ -69,8 +69,8 @@ function failure(result, code, errorCode, status) {
   assert.ok(!result.stderr.includes('private body'))
   if (errorCode === 'INVALID_ARGUMENT') {
     assert.equal(error.operation, 'cli')
-    assert.equal(error.message, 'An invalid argument was supplied')
   }
+  return error
 }
 
 test('help and schema are offline', async t => {
@@ -98,7 +98,7 @@ test('help and schema are offline', async t => {
       'mesh.result', 'mesh.edit', 'mesh.texture', 'mesh.rig-api',
       'mesh.run-tool', 'mesh.auto-uv', 'mesh.auto-retopo', 'mesh.repair', 'mesh.auto-rig',
       'mesh.optimize', 'mesh.move-pivot', 'mesh.transfer-rig', 'mesh.inspect', 'mesh.convert-fbx',
-      'mesh.bake-maps', 'mesh.generate-lods', 'mesh.generate-collision', 'mesh.export', 'mesh.describe', 'mesh.edit-parts',
+      'mesh.bake-maps', 'mesh.generate-lods', 'mesh.generate-collision', 'mesh.export', 'mesh.describe', 'mesh.edit-parts', 'mesh.compare',
       'batch.get', 'batch.update', 'batch.add-groups', 'batch.update-group', 'batch.remove-groups', 'batch.run',
       'animation.describe-rig', 'animation.inspect-rig', 'animation.annotate-rig', 'animation.rig-rigid-parts',
       'animation.analyze-shape', 'animation.build-rig', 'animation.rename-bones', 'animation.add-bone',
@@ -224,6 +224,43 @@ test('invalid commands and payloads fail before any request', async t => {
   }
   for (const args of cases) failure(await run(args), 1, 'INVALID_ARGUMENT')
   failure(await run(['status', '--json', '-'], ' '.repeat(1024 * 1024) + '{}'), 1, 'INVALID_ARGUMENT')
+  assert.deepEqual(requests, [])
+})
+
+test('invalid flags and unknown commands report actionable diagnostics before any request', async t => {
+  const { run, requests } = await studio(t)
+  const graph = { systems: [] }
+  const cases = [
+    [['backend', 'start', '--dry-run'], /backend\.start.*dataRoot.*--base-url/],
+    [['backend', 'stop', '--dry-run'], /backend\.stop.*dataRoot.*--base-url/],
+    [['animation', 'preview', '--dry-run', '--json', '{"assetId":7,"clip":"Flap"}'], /--dry-run.*animation\.preview.*read-only/],
+    [['projects', 'create', '--confirm'], /--confirm.*destructive.*projects\.create/],
+    [['vfx', 'save-graph', '--confirm', '--json', JSON.stringify({ graph })], /non-destructive.*Remove --confirm.*overwrite/],
+    [['vfx', 'save-graph', '--json', JSON.stringify({ graph, assetId: 7 })], /--confirm.*overwrite/],
+    [['assets', 'delete', '--json', '{"assetId":7}'], /--confirm.*destructive/],
+    [['assets', 'import'], /assets upload.*assets import-library/],
+    [['unknown'], /--help.*schema/],
+  ]
+  for (const [args, message] of cases) {
+    assert.match(failure(await run(args), 1, 'INVALID_ARGUMENT').message, message)
+  }
+  assert.match(failure(await cli(['backend', 'stop']), 1, 'INVALID_ARGUMENT').message, /--confirm.*stop/)
+  assert.match(failure(await cli(['schema', 'vfx']), 1, 'INVALID_ARGUMENT').message, /dotted command name.*vfx\.compile/)
+  assert.match(failure(await cli(['schema', 'assets.import']), 1, 'INVALID_ARGUMENT').message, /schema assets\.upload.*schema assets\.import-library/)
+  assert.deepEqual(requests, [])
+})
+
+test('unknown input keys are named at their object paths without exposing values', async t => {
+  const { run, requests } = await studio(t)
+  for (const [args, path, keys] of [
+    [['cards', 'list-attributes', '--json', '{"projectId":7,"cardId":"private value"}'], [], ['cardId']],
+    [['tree', 'preview-skeleton', '--json', '{"overrides":{"crown":{"raduis_ratio":"private value"}}}'],
+      ['overrides', 'crown'], ['raduis_ratio']],
+  ]) {
+    const result = await run(args)
+    assert.deepEqual(failure(result, 1, 'INVALID_ARGUMENT').issues, [{ path, code: 'unrecognized_keys', keys }])
+    assert.ok(!result.stderr.includes('private value'))
+  }
   assert.deepEqual(requests, [])
 })
 

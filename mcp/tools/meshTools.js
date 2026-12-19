@@ -214,6 +214,20 @@ function meshBlob(buffer) {
   return new Blob([buffer], { type: 'model/gltf-binary' });
 }
 
+// Read the same project-scoped mesh files used by inspection and editing.
+// The CLI exposes this comparison without registering another MCP tool.
+export async function compareMeshAssets(api, { projectId, assetId, sourceAssetId, options }) {
+  const target = await loadMeshAsset(api, projectId, assetId);
+  const source = await loadMeshAsset(api, projectId, sourceAssetId);
+  const form = new FormData();
+  form.append('meshFile', meshBlob(target.buffer), target.fileName);
+  form.append('sourceFile', meshBlob(source.buffer), source.fileName);
+  form.append('options', JSON.stringify(options));
+  const report = await api.apiForm('POST', '/meshes/compare', form);
+  return { ...report, projectId, assetId: target.asset.id, assetName: target.asset.name,
+    sourceAssetId: source.asset.id, sourceAssetName: source.asset.name };
+}
+
 // Save a mesh buffer as a new version of (or a replacement for) an existing asset.
 async function saveMeshVersion(api, asset, buffer, { saveMode = 'version', name, format = 'glb' } = {}) {
   const form = new FormData();

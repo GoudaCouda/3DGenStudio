@@ -23,12 +23,17 @@ export function sharedCommands(register, idFields = []) {
     const validate = (input, flags) => {
       try {
         const validated = parseOperationInput({ ...definition, schema }, input)
-        if (isDestructive(validated) && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
+        if (isDestructive(validated) && !flags?.confirm && !flags?.dryRun) {
+          const failure = new StudioError('INVALID_ARGUMENT', 'cli')
+          failure.message = options.confirmation ?? 'Pass --confirm to execute this destructive operation.'
+          throw failure
+        }
         options.validate?.(validated, flags)
         return validated
       } catch (error) {
         const expected = operationFailure(error, name)
         if (!(expected instanceof StudioError) || expected.code !== 'INVALID_ARGUMENT') throw expected
+        if (expected.operation === 'cli') throw expected
         const failure = new StudioError('INVALID_ARGUMENT', 'cli')
         if (expected.issues) failure.issues = expected.issues
         throw failure

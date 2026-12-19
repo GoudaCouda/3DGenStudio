@@ -88,7 +88,7 @@ function meshCommand(tool, sideEffect, options = {}) {
         if (!outcome.savedAsset && !outcome.savedAssets?.length) throw exportError
         return { ...outcome, warnings: [exportError.message + '. Project outputs were saved.'] }
       }
-      if (!preview) return transform ? transform(outcome) : outcome
+      if (!preview) return transform ? transform(outcome, input) : outcome
       const { png, result } = outcome
       if (!png) return result
       try {
@@ -130,10 +130,14 @@ export const meshCommands = {
   }),
   'mesh.inspect': meshCommand('inspect_mesh', undefined, {
     outputFields: ['assetId', 'assetName', 'checks', 'stats', 'summary', 'status'],
-    transform(report) {
+    transform(report, { options }) {
       return { ...report, checks: report.checks.map(check => {
         const fixCommand = fixCommands[check.fixTool]
-        return fixCommand ? { ...check, fixCommand } : check
+        if (!fixCommand) return check
+        if (check.id === 'tri_count' && fixCommand === 'mesh.optimize') {
+          return { ...check, fixCommand, fixArgs: { options: { target_faces: options.tri_budget ?? 50000 } } }
+        }
+        return { ...check, fixCommand }
       }) }
     },
   }),

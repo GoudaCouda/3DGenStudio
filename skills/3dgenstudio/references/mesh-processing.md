@@ -1,6 +1,12 @@
 # Local mesh processing in Studio
 
-Select the exact project mesh asset or version before processing. Inspect it with `mesh inspect` and use the returned checks, `fixCommand` and `fixArgs` to choose the changes it needs. Inspect the new version ID after a change to verify the actual result. Save new versions by default so the original stays available for baking and rig transfer.
+Select the exact project mesh asset or version before processing. Inspect it with `mesh inspect` and use the returned checks, `fixCommand` and `fixArgs` to choose the changes it needs. Inspect the new version ID after a change to verify the actual result. Save new versions by default so the original stays available for comparison, baking and rig transfer.
+
+## Compare refinement against the original
+
+- With the Python mesh-tools service running, use read-only `mesh compare` with the exact target version as `assetId` and the original as `sourceAssetId`, both linked to the selected `projectId`. See `schema mesh.compare` for `options.samples`, `options.alignment` (`world` or `center`) and `options.silhouette_resolution`. Use world alignment for placement checks or center alignment to translate the bounding-box centers into alignment.
+- Compare the sampled bidirectional surface distances, geometric normal angular deviation, UV correspondence when available, and orthographic silhouette overlap. Read the alignment, sampling and any warnings or limitations with these estimates. Run `mesh inspect` on the target for topology, performance, UV and other readiness checks.
+- These measurements assess geometry. For visual evidence use the PNG paths from `mesh describe` (numbered parts) or `assets view` (saved mesh thumbnail, when available). Consult a rendered viewport screenshot if those previews do not establish texture appearance or semantic fidelity.
 
 ## Geometry and shading
 

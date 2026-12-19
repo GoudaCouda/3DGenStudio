@@ -97,7 +97,7 @@ Every block property supports the same modes, defined in `vfx/value.js`:
 |---|---|---|
 | `const` | `v` | a fixed value |
 | `random` | `a`, `b` | drawn once per particle, between two values |
-| `curve` | `curve` | evaluated over the particle's normalised life |
+| `curve` | `curve: {keys: [...]}` | evaluated over the particle's normalised life |
 | `gradient` | `gradient` | colour over life; separate colour and alpha keys |
 | `link` | (mirrors `edges`) | driven by an operator node |
 | `exposed` | `exposed` | a blackboard property a host can set |
@@ -115,6 +115,24 @@ switch.
 segments, because both export targets are Hermite — Unity's `Keyframe` and
 Niagara's `FRichCurveKey` — so import is a field rename rather than a conversion
 the two plugins could disagree about.
+The curve payload is an object containing a `keys` array. For example, a scalar
+property fading from 1 to 0 has the following value.
+
+```json
+{
+  "mode": "curve",
+  "v": 1,
+  "curve": {
+    "keys": [
+      {"t": 0, "v": 1, "inTangent": 0, "outTangent": 0, "interp": "linear"},
+      {"t": 1, "v": 0, "inTangent": 0, "outTangent": 0, "interp": "linear"}
+    ]
+  }
+}
+```
+
+Always include the `keys` wrapper. A bare array supplied as `curve` can
+normalize to a constant. Review the compiled signature for the intended curve.
 
 **Gradients keep separate colour and alpha key lists**, because Unity's
 `Gradient` does and a merged list cannot round-trip. Gradient RGB is **linear
@@ -132,7 +150,10 @@ unrepresentable rather than merely rejected.
 
 - **From code:** `src/utils/vfx/edits.js` — ~50 pure mutators, each
   `doc -> doc`, each running `normalizeVfxDoc`.
-- **From an agent:** the `get_vfx_graph` / `compile_vfx_graph` /
-  `save_vfx_graph` MCP tools.
+- **From the CLI:** `vfx get-graph`, `vfx compile`, `vfx save-graph`. See the
+  [CLI VFX reference](cli.md#procedural-vfx). Inline compilation works offline.
+  `vfx render-preview` needs a running Studio backend.
+- **From MCP:** the `get_vfx_graph` / `compile_vfx_graph` /
+  `save_vfx_graph` tools.
 - **By hand:** valid, and `normalizeVfxDoc` will fill in the rest — but compile
   it before saving, or the first thing you learn will be from an empty viewport.

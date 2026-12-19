@@ -5,7 +5,9 @@ and each dotted command's offline schema. Pin the resolved Studio origin.
 
 - Use the known numeric project ID or resolve it from the project list. Read `assets list`
   with `detail:"full"` and `includeChildren:true` to locate exact versions or
-  edits, including a linked child whose parent is outside the project. Use its
+  edits, including a linked child whose parent is outside the project. The
+  default compact inventory gives top-level ID/type pairs. `includeChildren`
+  adds linked derivatives as rows and `detail:"full"` retains nested records. Use the selected derivative's
   own numeric ID for view, download, tags and linking.
 - For global search use `assets library` with `type`, `search`, `limit`
   and `offset`. Read each bucket's matching `total`, `returned` and `more`
@@ -24,9 +26,9 @@ and each dotted command's offline schema. Pin the resolved Studio origin.
   The `tags` replacement mode clears existing tags when passed an empty
   array. `assets find-by-tags` matches all supplied tags by default and can
   narrow by project and type. Tags belong to individual derivatives.
-- Upload uses an actual absolute local source path and the selected project
-  ID. Import-library uses absolute local source paths and creates global
-  entries. Link an existing returned numeric asset ID into a project
+- To import a local file into a project, use `assets upload` with an absolute
+  `filePath` and the selected `projectId`. For global import use
+  `assets import-library` with absolute `filePaths`. Link an existing numeric asset ID into a project
   (preferred), or use its exact stored filename. Link cascades only when
   requested. Unlink cascades by default and removes corresponding card/node
   references. Verify the selected project's updated list.
@@ -36,7 +38,8 @@ and each dotted command's offline schema. Pin the resolved Studio origin.
   Library root filenames and derivative filePaths are storage-relative
   identifiers. For library rename/delete use the original stored identifier
   returned by the full library listing and the appropriate kind and type.
-- Validate side effects with `--dry-run` first, including preview and export.
+- Validate mutations with `--dry-run` first, including `assets view` and
+  `assets download`.
   Dry runs make no requests or writes. Execute permanent deletion only after
   explicit approval using `--confirm`. If an entry is still linked, stop and
   obtain explicit approval for force-unlinking it as part of the deletion

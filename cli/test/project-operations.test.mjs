@@ -10,7 +10,7 @@ import { fixture, json } from './fixture.mjs'
 
 const entry = fileURLToPath(new URL('../index.js', import.meta.url))
 const project = { id: 12, name: 'Props', preset: 'Graph', status: 'active' }
-const settings = { comfyui: { url: 'http://localhost:8188' }, apiKey: 'private' }
+const settings = { apis: { comfyui: { url: 'http://localhost', port: '8188' } }, apiKey: 'private' }
 
 async function studio(t) {
   const bodies = []
@@ -75,9 +75,9 @@ test('settings redaction and partial update, stats and HTTP errors', async t => 
   const { run, bodies, requests } = await studio(t)
   const redacted = { ...settings, apiKey: '***redacted***' }
   ok(await run('settings.get'), redacted)
-  ok(await run('settings.update', { settings: { comfyui: { url: 'new' } } }), redacted)
+  ok(await run('settings.update', { settings: { apis: { comfyui: { url: 'new' } } } }), redacted)
   ok(await run('system.stats'), { cpu: 10, ram: 20, gpu: 30 })
-  assert.deepEqual(bodies, [{ comfyui: { url: 'new' } }])
+  assert.deepEqual(bodies, [{ apis: { comfyui: { url: 'new' } } }])
   const failed = await run('projects.update', { projectId: 99, name: 'Gone' })
   assert.equal(failed.code, 1)
   assert.equal(JSON.parse(failed.stderr).status, 404)
@@ -98,7 +98,7 @@ test('dry runs and invalid mutations never connect', async t => {
     ['projects.update', { projectId: 12, name: 'Preview' }],
     ['projects.export', { projectId: 12, folder: path.resolve('preview') }],
     ['projects.import', { folder: path.resolve('preview') }],
-    ['settings.update', { settings: { comfyui: { url: 'new' } } }],
+    ['settings.update', { settings: { apis: { comfyui: { url: 'new' } } } }],
   ]) {
     const result = await run(command, input, '--dry-run')
     assert.equal(result.code, 0, result.stderr)
@@ -118,6 +118,9 @@ test('dry runs and invalid mutations never connect', async t => {
     ['projects.create', { name: 'Props', unknown: true }],
     ['system.stats', {}, '--dry-run'],
   ]) invalid(await run(command, input, ...flags))
+  const misplaced = await run('settings.update', { settings: { comfyui: { url: 'http://127.0.0.1' } } }, '--dry-run')
+  invalid(misplaced)
+  assert.match(JSON.parse(misplaced.stderr).message, /settings\.apis\.comfyui/)
   assert.deepEqual(requests, [])
 })
 test('bundle paths reject device namespaces and incomplete or ambiguous UNC roots before requests', async t => {

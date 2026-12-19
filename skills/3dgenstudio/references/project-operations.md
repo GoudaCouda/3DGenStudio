@@ -7,7 +7,7 @@
 - Before mutation, validate with `--dry-run`. Backend checks remain unverified. Execute only the authorized change. Inspect the result before taking another action.
 - Deletion is permanent. Use `projects delete --confirm` with the selected `projectId`. Explicitly verify authorization for deleting asset files before setting `deleteAssets` to true.
 - For project export and import, use an absolute folder local to the Studio host. Export returns the bundle folder. Import requires a previously exported folder with one .3dgp manifest. Verify the selected path and name before execution.
-- Use `settings get` before selecting settings to update. Supply only the changed keys inside the `settings` object and keep credentials in Studio's Settings dialog. Settings outputs redact them.
+- Use `settings get` before selecting settings to update. Supply only the changed keys inside the `settings` object and keep credentials in Studio's Settings dialog. For an external ComfyUI service use `settings.apis.comfyui` with separate `url` and `port` fields. See the [workflow example](workflows.md). Settings outputs redact them.
 - Use `system stats` for the Studio host's CPU, RAM and GPU usage.
 - If a mutation fails or times out, verify the actual Studio state before deciding whether to retry.
 
