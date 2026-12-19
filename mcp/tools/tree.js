@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Buffer } from 'node:buffer';
-import { toolHandler, createProgressReporter, withAssetUrls } from '../client.js';
+import { defineOperation, mcpRegistrar, createProgressReporter, withAssetUrls } from '../client.js';
 import { applyAssetTags, tagsInput } from '../assetTags.js';
 
 export class TreeInputError extends Error {}
@@ -131,7 +131,11 @@ async function saveTreeAsset(api, { projectId, buffer, name, spec, stats }) {
   return api.apiForm('POST', '/assets/library-upload', form);
 }
 
-export function registerTreeTools(server, { api, notifyMutation }) {
+export function registerTreeTools(server, context) {
+  registerTreeOperations(mcpRegistrar(server), context);
+}
+
+export function registerTreeOperations(registerOperation, { api, notifyMutation }) {
   const treeSource = {
     preset: z.string().optional().describe("Species preset id from list_tree_presets (e.g. 'oak', 'pine', 'palm'). Omit when passing a full spec."),
     spec: z.record(z.string(), z.any()).optional().describe('A complete TreeSpec object, e.g. one read back from a saved tree asset. Takes precedence over `preset`.'),
@@ -139,14 +143,14 @@ export function registerTreeTools(server, { api, notifyMutation }) {
     overrides: z.object(TREE_OVERRIDES).optional().describe('Sparse patch applied over the preset or spec. Only the keys you set change.')
   };
 
-  server.registerTool('list_tree_presets', {
+  registerOperation('list_tree_presets', {
     title: 'List tree presets',
     description: 'List the tuned species presets the procedural tree generator ships (oak, pine, birch, poplar, willow, palm, bush, bonsai, sapling, dead). Each entry carries its complete TreeSpec, so you can read a preset, patch it, and pass it back as `spec`. Requires the Python mesh-tools service (:8200) running.',
     inputSchema: {},
     annotations: { readOnlyHint: true }
-  }, toolHandler(() => api.apiJson('GET', '/tree/presets')));
+  }, defineOperation(() => api.apiJson('GET', '/tree/presets')));
 
-  server.registerTool('preview_tree_skeleton', {
+  registerOperation('preview_tree_skeleton', {
     title: 'Preview tree skeleton',
     description: 'Grow only the branch skeleton for a tree spec and return its polylines, bounds and counts — no mesh. Answers in ~100ms, so use it to iterate on crown shape, density and tropism cheaply before paying for a full generate. Returns the resolved spec too.',
     inputSchema: {
@@ -154,9 +158,9 @@ export function registerTreeTools(server, { api, notifyMutation }) {
       quality: z.number().min(0.02).max(1).default(0.2).describe('Skeleton resolution. 0.2 answers in ~100ms and reads as the same tree; 1.0 matches exactly what generate_tree would build.')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(args => api.apiJson('POST', '/tree/preview', { body: treeSourceBody(args) })));
+  }, defineOperation(args => api.apiJson('POST', '/tree/preview', { body: treeSourceBody(args) })));
 
-  server.registerTool('generate_tree', {
+  registerOperation('generate_tree', {
     title: 'Generate a procedural tree',
     description: 'Generate a complete tree mesh (bark + foliage, analytic UVs, optional wind vertex colours) from a species preset or a TreeSpec, and save it as a mesh asset. Pass projectId to add it to a project, or omit it to save to the global library — the tree generator is not project-scoped, because a tree routinely mixes assets from several projects. Deterministic: the same spec and seed always produce the same mesh, so re-rolling `seed` is the intended way to get variations. The saved asset carries the spec in its metadata so it can be regenerated or adjusted later. Streams progress; a default tree takes about a second. Requires the Python mesh-tools service (:8200) running.',
     inputSchema: {
@@ -170,7 +174,7 @@ export function registerTreeTools(server, { api, notifyMutation }) {
       save: z.boolean().default(true).describe('Set false to generate and report stats without saving an asset.'),
       tags: tagsInput
     }
-  }, toolHandler(async (args, extra) => {
+  }, defineOperation(async (args, extra) => {
     const {
       projectId, name, trunkTextureAssetId, branchTextureAssetId,
       leafImageAssetIds, leafAtlasAssetId, save = true, tags, ...source

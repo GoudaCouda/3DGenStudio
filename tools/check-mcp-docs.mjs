@@ -49,7 +49,7 @@ for (const group of groups) {
   const file = fileOf[fn];
   if (!file) continue;
   const source = fs.readFileSync(path.join(root, 'mcp', 'tools', `${file}.js`), 'utf8');
-  tools.set(group, [...source.matchAll(/registerTool\(\s*'([\w]+)'/g)].map(m => m[1]));
+  tools.set(group, [...source.matchAll(/(?:registerTool|registerOperation)\(\s*'([\w]+)'/g)].map(m => m[1]));
 }
 
 const allTools = [...tools.values()].flat();

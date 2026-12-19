@@ -60,6 +60,11 @@ test('list tiers, inspect, import bundle and update use the original routes', as
   requests.length = 0
   await assert.rejects(run('inspect', { workflowJson: graph, filePath }), code(1, 'INVALID_ARGUMENT'))
   await assert.rejects(run('import', { name: 'bad', workflowJson: '[' }, '--dry-run'), code(1, 'INVALID_ARGUMENT'))
+  const malformed = path.join(folder, 'malformed.json')
+  await writeFile(malformed, '{invalid')
+  await assert.rejects(run('import', { name: 'bad', filePath: malformed }, '--dry-run'), code(1, 'INVALID_ARGUMENT'))
+  await assert.rejects(run('import', { name: 'bad', filePath: malformed }), code(1, 'INVALID_ARGUMENT'))
+  assert.equal((await run('import', { name: 'valid', filePath }, '--dry-run')).validated, true)
   await assert.rejects(run('update', { workflowId: 9 }, '--dry-run'), code(1, 'INVALID_ARGUMENT'))
   assert.equal((await run('run', { workflowId: 9, projectId: 12 }, '--dry-run')).validated, true)
   await assert.rejects(run('status', { promptId: '%252f' }), code(1, 'INVALID_ARGUMENT'))

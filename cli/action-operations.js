@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { registerActionTools } from '../mcp/tools/actions.js'
+import { registerActionOperations } from '../mcp/tools/actions.js'
 import { storageReference } from './asset-paths.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const action = sharedCommands(registerActionTools, ['projectId', 'nodeId', 'parentAssetId'])
+const action = sharedCommands(registerActionOperations, ['projectId', 'nodeId', 'parentAssetId'])
 const reservedOptions = ['projectId', 'selectedApi', 'name', 'prompt', 'imageSource', 'cardId', 'parentAssetId', 'nodeId', 'tags']
 const resultFields = ['id', 'name', 'type', 'filename', 'filePath', 'assetId', 'savedEdits', 'assets',
   'status', 'provider', 'selectedApi', 'projectId', 'jobId', 'taskId', 'modelVersion', 'cardId', 'nodeId',

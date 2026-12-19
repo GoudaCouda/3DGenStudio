@@ -21,7 +21,7 @@
 // group and stage id — regenerate those and the grid forgets its results.
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { toolHandler, createProgressReporter, withAssetUrls } from '../client.js';
+import { defineOperation, mcpRegistrar, OperationError, createProgressReporter, withAssetUrls } from '../client.js';
 import { executeComfyRun } from '../comfyRun.js';
 import { applyAssetTags, tagsInput } from '../assetTags.js';
 import { createParameterResolver } from './workflows.js';
@@ -91,13 +91,13 @@ function batchRead(promise, fallback, strict) {
 // silent write into a project nobody will open.
 async function loadBatch(api, projectId, strict) {
   const project = await api.apiJson('GET', `/projects/${projectId}`);
-  if (strict && Number(project?.id) !== projectId) throw new TypeError('Invalid batch project');
+  if (strict && Number(project?.id) !== projectId) throw new OperationError('INVALID_RESPONSE', 'Invalid batch project');
   const preset = String(project?.preset || '');
   if (preset && preset.toLowerCase() !== 'batch') {
     throw new BatchInputError(`Project ${projectId} ("${project?.name || ''}") is a ${preset} project. The batch tools only work on Batch projects — create one with create_project preset "batch".`);
   }
   const stored = await api.apiJson('GET', `/projects/${projectId}/batch-config`);
-  if (strict && (!stored || !Object.hasOwn(stored, 'state'))) throw new TypeError('Invalid batch recipe');
+  if (strict && (!stored || !Object.hasOwn(stored, 'state'))) throw new OperationError('INVALID_RESPONSE', 'Invalid batch recipe');
   return { project, config: normalizeBatchConfig(stored?.state) };
 }
 
@@ -107,7 +107,7 @@ async function loadBatch(api, projectId, strict) {
 // workflow selected" here as well as on the page.
 async function loadStageWorkflows(api, strict) {
   const library = await batchRead(api.apiJson('GET', '/library/comfy-workflows'), [], strict);
-  if (strict && !Array.isArray(library)) throw new TypeError('Invalid workflow library');
+  if (strict && !Array.isArray(library)) throw new OperationError('INVALID_RESPONSE', 'Invalid workflow library');
   const byId = {};
   for (const workflow of Array.isArray(library) ? library : []) {
     if (isBatchStageWorkflow(workflow)) byId[String(workflow.id)] = workflow;
@@ -219,7 +219,7 @@ function recoverUnlinkedResults(assets) {
 // Rebuild the last grid from the project's saved results.
 async function loadResults(api, projectId, config, strict) {
   const assets = await batchRead(api.apiJson('GET', '/assets', { query: { projectId, includeChildren: 'true' } }), [], strict);
-  if (strict && !Array.isArray(assets)) throw new TypeError('Invalid batch results');
+  if (strict && !Array.isArray(assets)) throw new OperationError('INVALID_RESPONSE', 'Invalid batch results');
   const list = Array.isArray(assets) ? assets : [];
   const byId = new Map(list.map(asset => [Number(asset?.id), asset]));
   const recovered = strict ? recoverUnlinkedResults(list) : new Map();
@@ -616,9 +616,9 @@ async function assertNotRunning(api, projectId, strict) {
     throw new BatchBusyError('This batch is running. Wait for it to finish, or stop it from the Batch page.');
   }
   if (strict) {
-    if (!backendRun || !Object.hasOwn(backendRun, 'run')) throw new TypeError('Invalid batch status');
+    if (!backendRun || !Object.hasOwn(backendRun, 'run')) throw new OperationError('INVALID_RESPONSE', 'Invalid batch status');
     const cards = await api.apiJson('GET', '/cards', { query: { projectId } });
-    if (!Array.isArray(cards)) throw new TypeError('Invalid batch cards');
+    if (!Array.isArray(cards)) throw new OperationError('INVALID_RESPONSE', 'Invalid batch cards');
     const active = cards.find(card => parseBatchCardKey(card.id) &&
       ['processing', 'queued', 'running', 'cancelling'].includes(card.processing?.status || card.status));
     if (active) throw new BatchBusyError('A batch cell is still processing. Check its status before continuing.', active.processing?.promptId);
@@ -648,8 +648,12 @@ function buildSelector(items, requested, labelFor, what) {
   return item => selected.has(item.id);
 }
 
-export function registerBatchTools(server, { api, notifyMutation }) {
-  server.registerTool('get_batch', {
+export function registerBatchTools(server, context) {
+  registerBatchOperations(mcpRegistrar(server), context);
+}
+
+export function registerBatchOperations(registerOperation, { api, notifyMutation }) {
+  registerOperation('get_batch', {
     title: 'Get batch project',
     description: 'Read a Batch project: its variables (declared once), its groups (one ROW of values per variable — each group is one iteration), its stage chain (the action each stage runs per group — a ComfyUI workflow, or the built-in optimize / autouv / autorig / transferrig / bake mesh tools — with every parameter\'s source and manual value), the problems that would block a run, and the results already produced. Sources read as "manual", "variable:<name>" or "stage:<n>" (1-based). Call this before update_batch — it is where the parameter ids and the variable names come from.',
     inputSchema: {
@@ -657,7 +661,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       includeResults: z.boolean().default(true).describe('Include the last run\'s grid (one row per produced cell, with its asset). Set false for the recipe alone.')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(async ({ projectId, includeResults = true }, extra) => {
+  }, defineOperation(async ({ projectId, includeResults = true }, extra) => {
     const strict = extra?.strictBatchReads;
     const [{ project, config }, workflowsById] = await Promise.all([
       loadBatch(api, projectId, strict),
@@ -671,7 +675,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     return { ...view, progress, results };
   }));
 
-  server.registerTool('update_batch', {
+  registerOperation('update_batch', {
     title: 'Update batch project',
     description: 'Write a Batch project\'s recipe. Each section you pass REPLACES that whole section (a section you omit is untouched), so read it with get_batch first and send the full list back with your changes. `variables` declares what varies, by name and type (string/number/boolean/image/mesh). `groups` are the rows: values is a map of variable NAME -> value, and an image/mesh variable takes an asset id (the asset is linked to the project for you); a variable a group leaves out falls back to the stage\'s own manual value. `stages` is the chain, in order: each takes an action (default "comfyui", which takes a workflowId that must produce an image or a mesh; or "optimize" / "autouv" / "autorig" / "transferrig" / "bake", the Mesh Editor tools), an optional name — a template, where "{{variable name}}" is replaced per group and becomes the result\'s name — plus `inputs` (parameter id -> manual value) and `bindings` (parameter id -> "manual" | "variable:<name>" | "stage:<n>", 1-based and strictly EARLIER). inputs/bindings are merged into the stage, so pass only what changes. Image/mesh parameters cannot take a manual value: bind them. A group keeps the results already in its cells when it keeps its name (or, renamed, its position); a stage keeps its results and values while it stays at the same position running the same workflow. To add, edit or remove ONE row without resending them all, use add_batch_groups / update_batch_group / remove_batch_groups.',
     inputSchema: {
@@ -694,7 +698,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       })).optional().describe('Replaces the stage chain, in execution order'),
       executionOrder: z.enum(BATCH_EXECUTION_ORDERS).optional().describe('"group" walks one group through every stage before the next group; "stage" runs one stage across all groups first, which keeps ComfyUI from reloading a model at every stage boundary. Same results either way.')
     }
-  }, toolHandler(async ({ projectId, variables, groups, stages, executionOrder }, extra) => {
+  }, defineOperation(async ({ projectId, variables, groups, stages, executionOrder }, extra) => {
     if (variables === undefined && groups === undefined && stages === undefined && executionOrder === undefined) {
       throw new BatchInputError('Nothing to update: pass variables, groups, stages or executionOrder.');
     }
@@ -743,7 +747,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     return { projectId, updated: true, ...extra, plannedRuns: view.plannedRuns, groups: view.groups, problems: view.problems };
   }
 
-  server.registerTool('add_batch_groups', {
+  registerOperation('add_batch_groups', {
     title: 'Add batch groups',
     description: 'Add one or more group ROWS to a Batch project without touching the existing ones (their results stay in their cells). Each new row runs the whole stage chain on the next run_batch (mode "continue" generates only the new rows). values is a map of variable NAME -> value; a variable left out falls back to the stage\'s manual value. Appends by default; `position` inserts before that 1-based row.',
     inputSchema: {
@@ -754,7 +758,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       })).min(1),
       position: z.number().int().min(1).optional().describe('1-based row to insert before (default: append at the end)')
     }
-  }, toolHandler(({ projectId, groups: incoming, position }, extra) => writeGroups(projectId, extra, async config => {
+  }, defineOperation(({ projectId, groups: incoming, position }, extra) => writeGroups(projectId, extra, async config => {
     const created = [];
     for (const [offset, entry] of incoming.entries()) {
       const group = createGroup(entry?.name !== undefined ? String(entry.name) : '');
@@ -770,7 +774,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     };
   })));
 
-  server.registerTool('update_batch_group', {
+  registerOperation('update_batch_group', {
     title: 'Update batch group',
     description: 'Edit ONE group row of a Batch project in place: rename it and/or change some of its values. values is MERGED into the row — variables you leave out keep their value, and a null/"" value clears that variable for the row (it then falls back to the stage\'s manual value). The row keeps its identity, so the results already in its cells stay; re-run it with run_batch groups:[<row>] mode "restart" if the new values should regenerate them.',
     inputSchema: {
@@ -779,7 +783,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       name: z.string().optional().describe('New row label'),
       values: z.record(z.string(), z.any()).optional().describe('Variable NAME -> new value, merged into the row; null or "" clears it')
     }
-  }, toolHandler(({ projectId, group: reference, name, values }, extra) => {
+  }, defineOperation(({ projectId, group: reference, name, values }, extra) => {
     if (name === undefined && values === undefined) {
       throw new BatchInputError('Nothing to update: pass name and/or values.');
     }
@@ -796,14 +800,14 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('remove_batch_groups', {
+  registerOperation('remove_batch_groups', {
     title: 'Remove batch groups',
     description: 'Remove one or more group ROWS from a Batch project. The other rows keep their identity, so their results stay in their cells (removing through update_batch would require resending every remaining row). The removed rows\' result cards and assets are NOT deleted — they stay in the project and the asset library.',
     inputSchema: {
       projectId: z.number().int(),
       groups: z.array(z.union([z.number().int(), z.string()])).min(1).describe('Rows to remove, by 1-based position or name (positions refer to the batch as it is before the removal)')
     }
-  }, toolHandler(({ projectId, groups: references }, extra) => writeGroups(projectId, extra, async config => {
+  }, defineOperation(({ projectId, groups: references }, extra) => writeGroups(projectId, extra, async config => {
     const indexes = new Set(references.map(reference => findGroup(config.groups, reference)));
     return {
       next: { ...config, groups: config.groups.filter((_, index) => !indexes.has(index)) },
@@ -811,7 +815,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
     };
   })));
 
-  server.registerTool('run_batch', {
+  registerOperation('run_batch', {
     title: 'Run batch project',
     description: 'Run the batch: every group through every stage, one generation (a ComfyUI workflow or a built-in mesh tool) per cell, each saved as a result card in the project (streams MCP progress). CONTINUES by default — cells that already produced an asset are kept and reused as inputs for the stages after them, so a stopped or partial run picks up where it left off; mode "restart" regenerates everything instead. `groups` / `stages` limit the walk to some rows or some steps (by name or 1-based position), which combined with mode "restart" is how you regenerate a single cell. A stage bound to an earlier stage receives that stage\'s output for the SAME group, which is what makes a chain (image -> mesh -> texture) work. Refuses to start while get_batch reports problems. Requires ComfyUI to be running for comfyui stages, the rigging service for autorig stages and the mesh-tools service for autouv and bake stages (optimize and transferrig need nothing). A built-in stage returns when its tool does, so timeoutSeconds only bounds comfyui cells. Long batches are budgeted: when maxSeconds runs out the tool returns what finished and you call it again to carry on.',
     inputSchema: {
@@ -824,7 +828,7 @@ export function registerBatchTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(5).max(3600).default(900).describe('How long to wait for ONE cell before giving up on the run'),
       maxSeconds: z.number().int().min(30).max(21600).default(3600).describe('Budget for the whole call — when it runs out the tool returns and the rest is left for the next run_batch')
     }
-  }, toolHandler(async (args, extra) => {
+  }, defineOperation(async (args, extra) => {
     const {
       projectId, mode = 'continue', groups: groupFilter, stages: stageFilter,
       executionOrder, tags, timeoutSeconds = 900, maxSeconds = 3600

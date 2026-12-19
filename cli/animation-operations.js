@@ -1,10 +1,10 @@
 import { normalizeSpec, MOTION_LIBRARY } from '../animation/index.js'
-import { registerAnimationTools } from '../mcp/tools/animation.js'
+import { registerAnimationOperations } from '../mcp/tools/animation.js'
 import { writePreviewFile } from './preview-file.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const animation = sharedCommands(registerAnimationTools, ['projectId', 'assetId'])
+const animation = sharedCommands(registerAnimationOperations, ['projectId', 'assetId'])
 const fixes = new Map([
   ['annotate_rig', 'animation.annotate-rig'], ['rebind_weights', 'animation.rebind-weights'],
   ['move_mesh_pivot', 'mesh.move-pivot'], ['auto_rig_mesh', 'mesh.auto-rig'],
@@ -56,10 +56,7 @@ function command(tool, { replaceFile, replaceProfile, transform, ...options }) {
         if (saved) {
           return { ...saved, warnings: ['Studio saved the mesh. The rig profile update could not be confirmed.'] }
         }
-        if (error instanceof StudioError) throw error
-        const failure = new StudioError('LOCAL_TOOL_FAILED', tool)
-        if (error instanceof Error) failure.message = error.message.slice(0, 1000)
-        throw failure
+        throw error
       }
       const { result, png } = outcome
       if (!png) return transform ? transform(result) : result

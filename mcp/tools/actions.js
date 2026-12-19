@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { toolHandler, createProgressReporter } from '../client.js';
+import { defineOperation, mcpRegistrar, createProgressReporter } from '../client.js';
 import { attachResultsToNode, resolveNodeTarget } from '../nodeResults.js';
 import { applyAssetTags, tagsInput } from '../assetTags.js';
 
@@ -209,8 +209,12 @@ async function runMeshGeneration(api, notifyMutation, args, extra) {
   return outcome;
 }
 
-export function registerActionTools(server, { api, notifyMutation }) {
-  server.registerTool('generate_image', {
+export function registerActionTools(server, context) {
+  registerActionOperations(mcpRegistrar(server), context);
+}
+
+export function registerActionOperations(registerOperation, { api, notifyMutation }) {
+  registerOperation('generate_image', {
     title: 'Generate image',
     description: 'Generate an image with an external AI provider and save it as a project asset. selectedApi identifies the provider/model configured in Settings (e.g. Google/OpenAI image APIs or a custom_* API) — check get_settings for what is configured. In graph projects pass nodeId so the result is displayed on that node (cardId is for kanban cards; a graph node id passed as cardId is auto-routed to that node).',
     inputSchema: {
@@ -222,7 +226,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional().describe('Existing kanban card to attach the result to'),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, nodeId, tags, ...body }, extra) => {
+  }, defineOperation(async ({ projectId, nodeId, tags, ...body }, extra) => {
     // A graph node id may arrive as nodeId or (mistakenly) as cardId — route it
     // to the node and keep only a real kanban cardId in the request body.
     const { nodeId: targetNodeId, cardId: kanbanCardId } = await resolveNodeTarget(api, projectId, { nodeId, cardId: body.cardId });
@@ -242,7 +246,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
     return { ...result, ...(nodeAttachment ? { nodeAttachment } : {}), ...tagging };
   }));
 
-  server.registerTool('edit_image', {
+  registerOperation('edit_image', {
     title: 'Edit image (AI)',
     description: 'Edit an existing project image with an external AI provider (prompt-based edit). The result is saved as an edit of the source asset. In graph projects pass nodeId so the result is displayed on that node (cardId is for kanban cards; a graph node id passed as cardId is auto-routed to that node). For ComfyUI-based edits use run_workflow instead.',
     inputSchema: {
@@ -255,7 +259,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional(),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, nodeId, tags, ...body }, extra) => {
+  }, defineOperation(async ({ projectId, nodeId, tags, ...body }, extra) => {
     const { nodeId: targetNodeId, cardId: kanbanCardId } = await resolveNodeTarget(api, projectId, { nodeId, cardId: body.cardId });
     const result = await api.apiJson('POST', '/image-edits/api', { body: { projectId, ...body, cardId: kanbanCardId } });
     extra?.onActionSaved?.(result);
@@ -276,7 +280,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
     return { ...result, ...(nodeAttachment ? { nodeAttachment } : {}), ...tagging };
   }));
 
-  server.registerTool('generate_mesh', {
+  registerOperation('generate_mesh', {
     title: 'Generate 3D mesh',
     description: 'Generate a 3D mesh from an image and/or prompt using Tencent Hunyuan, Tripo AI, or Hitem3D (selectedApi from Settings). Submits the job and polls the provider until the mesh is ready (streams MCP progress), then returns the saved mesh assets. In graph projects pass nodeId so the mesh is displayed on that node (cardId is for kanban cards; a graph node id passed as cardId is auto-routed to that node). Takes minutes — on timeout returns the job info so it can be re-polled by calling this tool\'s sibling get-result flow or checking list_assets later.',
     inputSchema: {
@@ -293,9 +297,9 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(30).max(3600).default(1200),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
     }
-  }, toolHandler((args, extra) => runMeshGeneration(api, notifyMutation, args, extra)));
+  }, defineOperation((args, extra) => runMeshGeneration(api, notifyMutation, args, extra)));
 
-  server.registerTool('generate_mesh_tencent', {
+  registerOperation('generate_mesh_tencent', {
     title: 'Generate 3D mesh (Tencent Hunyuan3D)',
     description: 'Generate a 3D mesh with Tencent Hunyuan3D (hy-3d-3.6 / hy-3d-3.1, via Tencent TokenHub) and save it as a project asset. Provide EITHER prompt (text-to-3D) OR imageSource (image-to-3D, max 6 MB), not both. Every Tencent parameter is exposed under `options` with its enum/range and default. Submits and polls until ready (streams progress), returning the saved mesh assets (or job info on timeout). Requires the Tencent TokenHub API key configured in Settings.',
     inputSchema: {
@@ -311,9 +315,9 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(30).max(3600).default(1200),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
     }
-  }, toolHandler((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: TENCENT_MESH_API_ID }, extra)));
+  }, defineOperation((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: TENCENT_MESH_API_ID }, extra)));
 
-  server.registerTool('generate_mesh_tripo', {
+  registerOperation('generate_mesh_tripo', {
     title: 'Generate 3D mesh (Tripo AI)',
     description: 'Generate a 3D mesh with Tripo AI and save it as a project asset. Provide EITHER prompt (text-to-3D) OR imageSource (image-to-3D), not both. Every Tripo parameter is exposed under `options` with its enum/range and default. Note: the P-series models (P1, P2) ignore several options, and generateParts is incompatible with texture/pbr/quad. Submits and polls until ready (streams progress), returning the saved mesh assets (or job info on timeout). Requires a Tripo AI API key configured in Settings.',
     inputSchema: {
@@ -329,9 +333,9 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(30).max(3600).default(1200),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
     }
-  }, toolHandler((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: TRIPO_MESH_API_ID }, extra)));
+  }, defineOperation((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: TRIPO_MESH_API_ID }, extra)));
 
-  server.registerTool('generate_mesh_hitem', {
+  registerOperation('generate_mesh_hitem', {
     title: 'Generate 3D mesh (Hitem3D)',
     description: 'Generate a 3D mesh with Hitem3D from an image and save it as a project asset. imageSource is REQUIRED (Hitem3D is image-to-3D only). Every Hitem3D parameter is exposed under `options` with its enum/range and default. Submits and polls until ready (streams progress), returning the saved mesh assets (or job info on timeout). Requires Hitem3D access/secret keys configured in Settings.',
     inputSchema: {
@@ -346,9 +350,9 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(30).max(3600).default(1200),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
     }
-  }, toolHandler((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: HITEM_MESH_API_ID }, extra)));
+  }, defineOperation((args, extra) => runMeshGeneration(api, notifyMutation, { ...args, selectedApi: HITEM_MESH_API_ID }, extra)));
 
-  server.registerTool('get_mesh_result', {
+  registerOperation('get_mesh_result', {
     title: 'Get mesh generation result',
     description: 'Retrieve and finish an async mesh-generation job (Tencent / Tripo / Hitem3D) — use this when the original generate_mesh* call returned {status:"running"} after timing out. The generated mesh is NOT saved to the project until a result poll sees the job complete, so this tool is required to recover a timed-out job (list_assets will not show it before then). It polls the provider until the mesh is ready, saves it, and returns the assets. Pass the ids from the timeout payload: Tripo/Hitem3D use taskId; Tencent uses jobId + modelVersion. It is safe to call repeatedly.',
     inputSchema: {
@@ -367,7 +371,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       timeoutSeconds: z.number().int().min(5).max(3600).default(600),
       pollIntervalSeconds: z.number().int().min(3).max(120).default(10)
     }
-  }, toolHandler(async (args, extra) => {
+  }, defineOperation(async (args, extra) => {
     const {
       projectId, name, provider, taskId, jobId, modelVersion, selectedApi, prompt,
       cardId, parentAssetId, nodeId, tags, timeoutSeconds = 600, pollIntervalSeconds = 10
@@ -421,7 +425,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
     return outcome;
   }));
 
-  server.registerTool('edit_mesh', {
+  registerOperation('edit_mesh', {
     title: 'Edit mesh (AI)',
     description: 'Edit an existing project mesh through a configured custom mesh-edit API (selectedApi must be a custom_* id from Settings).',
     inputSchema: {
@@ -433,13 +437,13 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional(),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, tags, ...body }) => {
+  }, defineOperation(async ({ projectId, tags, ...body }) => {
     const result = await api.apiJson('POST', '/meshes/edit', { body: { projectId, ...body } });
     notifyMutation(projectId);
     return { ...result, ...(await applyAssetTags(api, tags, [result])) };
   }));
 
-  server.registerTool('texture_mesh', {
+  registerOperation('texture_mesh', {
     title: 'Texture mesh (AI)',
     description: 'Texture an existing project mesh through a configured custom texturing API (selectedApi must be a custom_* id from Settings). For ComfyUI-based texturing use run_workflow.',
     inputSchema: {
@@ -451,13 +455,13 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional(),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, tags, ...body }) => {
+  }, defineOperation(async ({ projectId, tags, ...body }) => {
     const result = await api.apiJson('POST', '/meshes/texture', { body: { projectId, ...body } });
     notifyMutation(projectId);
     return { ...result, ...(await applyAssetTags(api, tags, [result])) };
   }));
 
-  server.registerTool('rig_mesh_api', {
+  registerOperation('rig_mesh_api', {
     title: 'Rig mesh (external API)',
     description: 'Rig an existing project mesh through a configured custom rigging API (selectedApi must be a custom_* id from Settings). For the built-in local Auto Rig service use run_mesh_tool with operation "auto_rig".',
     inputSchema: {
@@ -469,7 +473,7 @@ export function registerActionTools(server, { api, notifyMutation }) {
       cardId: z.union([z.number().int(), z.string()]).optional(),
       tags: tagsInput
     }
-  }, toolHandler(async ({ projectId, tags, ...body }) => {
+  }, defineOperation(async ({ projectId, tags, ...body }) => {
     const result = await api.apiJson('POST', '/meshes/rigging', { body: { projectId, ...body } });
     notifyMutation(projectId);
     return { ...result, ...(await applyAssetTags(api, tags, [result])) };

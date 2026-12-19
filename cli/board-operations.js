@@ -1,10 +1,10 @@
-import { registerGraphTools, graphNodeUpdates } from '../mcp/tools/graph.js'
-import { registerCardTools, resolveColumnId } from '../mcp/tools/cards.js'
+import { registerGraphOperations, graphNodeUpdates } from '../mcp/tools/graph.js'
+import { registerCardOperations, resolveColumnId } from '../mcp/tools/cards.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const graph = sharedCommands(registerGraphTools, ['projectId', 'nodeId', 'sourceNodeId', 'targetNodeId'])
-const card = sharedCommands(registerCardTools, ['projectId', 'attributeTypeId'])
+const graph = sharedCommands(registerGraphOperations, ['projectId', 'nodeId', 'sourceNodeId', 'targetNodeId'])
+const card = sharedCommands(registerCardOperations, ['projectId', 'attributeTypeId'])
 
 function safeKey(key) {
   if (key === undefined) return

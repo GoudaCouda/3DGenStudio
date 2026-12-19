@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { registerBatchTools, BatchInputError, BatchBusyError } from '../mcp/tools/batch.js'
+import { registerBatchOperations, BatchInputError, BatchBusyError } from '../mcp/tools/batch.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const batch = sharedCommands(registerBatchTools, ['projectId', 'position'])
+const batch = sharedCommands(registerBatchOperations, ['projectId', 'position'])
 const recipeFields = ['projectId', 'projectName', 'updated', 'executionOrder', 'plannedRuns',
   'variables', 'groups', 'stages', 'problems']
 const groupFields = ['projectId', 'updated', 'plannedRuns', 'groups', 'problems']
@@ -50,7 +50,6 @@ function command(tool, options) {
           invalid.message = error.message
           throw invalid
         }
-        if (error instanceof TypeError) throw new StudioError('INVALID_RESPONSE', tool)
         throw error
       }
     },

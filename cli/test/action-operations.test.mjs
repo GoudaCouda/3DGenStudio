@@ -104,6 +104,7 @@ test('pending and interrupted result polls preserve recovery data and terminal e
   const lost = { ...poll, taskId: 'lost-result' }
   await assert.rejects(run('mesh result', lost, origin), error => {
     assert(code(2, 'UNREACHABLE')(error))
+    assert.equal(JSON.parse(error.stderr).retrySafe, false)
     assert.deepEqual(JSON.parse(error.stderr).recovery, lost)
     return true
   })
@@ -145,7 +146,7 @@ test('legacy custom generation stays synchronous and a lost first provider poll 
   assert.equal(writes[1][1].texture, true)
   assert.equal(writes[2][1].taskId, 'tripo-3')
   assert.equal(writes.length, 3)
-  const hitem = await run('mesh generate-hitem', { ...base, imageSource: 7, submitOnly: true }, origin)
+  const hitem = await run('mesh generate-hitem', { ...base, imageSource: 7, submitOnly: true }, origin, '--fields', 'status')
   assert.equal(writes[3][1].hitemModel, 'hitem3dv2.1')
   assert.equal(hitem.recovery.taskId, 'hitem-4')
   assert.equal(hitem.recovery.jobId, 'job-5')

@@ -179,10 +179,23 @@ export function jsonResult(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value ?? null, null, 2) }] };
 }
 
-const TOOL_OPERATION = Symbol();
+// A registration describes the callable operation and its optional MCP presentation.
+// CLI callers execute run directly; only the MCP registrar applies the envelope.
+export function defineOperation(run, render, renderError) {
+  return { run, render, renderError };
+}
 
-export function getToolOperation(handler) {
-  return handler?.[TOOL_OPERATION];
+// Expected operation failures have a transport-independent code.
+export class OperationError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function mcpRegistrar(server) {
+  return (name, metadata, { run, render, renderError }) =>
+    server.registerTool(name, metadata, toolHandler(run, render, renderError));
 }
 
 // Wrap a tool implementation: resolve to a JSON text result, surface thrown
@@ -190,15 +203,13 @@ export function getToolOperation(handler) {
 export function toolHandler(fn, render = jsonResult, renderError = err => ({
   isError: true, content: [{ type: 'text', text: String(err?.message || err) }]
 })) {
-  const handler = async (args, extra) => {
+  return async (args, extra) => {
     try {
       return render(await fn(args ?? {}, extra));
     } catch (err) {
       return renderError(err);
     }
   };
-  Object.defineProperty(handler, TOOL_OPERATION, { value: fn });
-  return handler;
 }
 
 // Progress reporter bound to the caller's progressToken (no-op when the client
@@ -239,8 +250,8 @@ export async function findProjectAsset(api, projectId, assetId) {
   };
   (Array.isArray(assets) ? assets : []).forEach(visit);
   const asset = flat.find(a => Number(a?.id) === Number(assetId));
-  if (!asset) throw new Error(`Asset ${assetId} not found in project ${projectId} (use list_assets to find valid ids).`);
-  if (!asset.filename && !asset.filePath) throw new Error(`Asset ${assetId} has no stored file.`);
+  if (!asset) throw new OperationError('NOT_FOUND', `Asset ${assetId} not found in project ${projectId} (use list_assets to find valid ids).`);
+  if (!asset.filename && !asset.filePath) throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} has no stored file.`);
   return asset;
 }
 

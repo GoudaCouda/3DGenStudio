@@ -1,42 +1,48 @@
 import path from 'node:path'
-import { registerWorkflowTools, resolveWorkflowJson, WorkflowInputError } from '../mcp/tools/workflows.js'
+import { registerWorkflowOperations, resolveWorkflowJson, WorkflowInputError } from '../mcp/tools/workflows.js'
 import { sharedCommands } from './shared-commands.js'
 import { localSource } from './asset-paths.js'
 import { StudioError } from './studio.js'
 
-const workflow = sharedCommands(registerWorkflowTools, ['workflowId', 'projectId', 'nodeId', 'parentAssetId'])
+const workflow = sharedCommands(registerWorkflowOperations, ['workflowId', 'projectId', 'nodeId', 'parentAssetId'])
 
 function invalid() {
   throw new StudioError('INVALID_ARGUMENT', 'cli')
 }
 
 function validateSource({ filePath, workflowJson }) {
-  if ((filePath === undefined) === (workflowJson === undefined)) invalid()
+  if (workflowJson === null || (filePath === undefined) === (workflowJson === undefined)) invalid()
   if (filePath !== undefined) {
     localSource(filePath)
     if (!['.json', '.3dgw'].includes(path.extname(filePath).toLowerCase())) invalid()
-    return
   }
-  validateGraph(workflowJson)
 }
 
 function validateGraph(workflowJson) {
-  const graph = typeof workflowJson === 'string' ? JSON.parse(workflowJson) : workflowJson
+  let graph
+  try {
+    graph = typeof workflowJson === 'string' ? JSON.parse(workflowJson) : workflowJson
+  } catch (error) {
+    if (error instanceof SyntaxError) invalid()
+    throw error
+  }
   if (!graph || typeof graph !== 'object' || Array.isArray(graph)) invalid()
 }
 
-async function validateSourceFile(input, execute) {
+async function prepareSource(input) {
   // Resolve using Studio's existing parser. Forward the parsed source so it
   // isn't read a second time and bundle configuration stays intact.
   let workflowJson
   try {
     workflowJson = await resolveWorkflowJson(input)
     validateGraph(workflowJson?.type === '3dgenstudio-workflow' ? workflowJson.workflowJson : workflowJson)
-  } catch {
-    invalid()
+  } catch (error) {
+    if (error instanceof SyntaxError || ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) invalid()
+    if (['EACCES', 'EPERM'].includes(error.code)) throw new StudioError('ACCESS_DENIED', 'local source')
+    throw error
   }
   const { filePath, ...rest } = input
-  return execute({ ...rest, workflowJson })
+  return { ...rest, workflowJson }
 }
 
 function validateRun(input) {
@@ -89,11 +95,11 @@ export const workflowCommands = {
   }),
   'workflows.inspect': workflow('inspect_workflow', {
     validate: validateSource,
-    run: (_studio, input, execute) => validateSourceFile(input, execute),
+    prepare: prepareSource,
   }),
   'workflows.import': workflow('import_workflow', {
     validate: validateSource, sideEffect: 'Save a workflow to the Studio library',
-    run: (_studio, input, execute) => validateSourceFile(input, execute),
+    prepare: prepareSource,
   }),
   'workflows.update': workflow('update_workflow', {
     validate({ workflowId, ...updates }) {

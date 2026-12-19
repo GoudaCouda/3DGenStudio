@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { encodePng, decodePng } from '../../vfx/png.js'
-import { registerAssetTools } from '../../mcp/tools/assets.js'
+import { registerAssetTools, registerAssetOperations } from '../../mcp/tools/assets.js'
 import { collectOperations } from '../shared-operations.js'
 
 test('all asset tools can be collected and raw preview matches MCP content', async () => {
@@ -16,7 +16,7 @@ test('all asset tools can be collected and raw preview matches MCP content', asy
     assetUrl: file => 'http://localhost/assets/' + file,
     fetchAssetBuffer: async file => file === 'large.jpg' ? Buffer.alloc(900 * 1024) : Buffer.from(file),
   }
-  const operations = collectOperations(registerAssetTools, api)
+  const operations = collectOperations(registerAssetOperations, api)
   assert.equal(Object.keys(operations).length, 14)
   let handler
   registerAssetTools({ registerTool(name, _, fn) { if (name === 'view_asset') handler = fn } }, { api })
@@ -53,7 +53,7 @@ test('raw PNG preview preserves resize, alpha diagnostics and optional checkerbo
     assetUrl: file => 'http://localhost/assets/' + file,
     fetchAssetBuffer: async () => png,
   }
-  const raw = collectOperations(registerAssetTools, api).view_asset.operation
+  const raw = collectOperations(registerAssetOperations, api).view_asset.operation
   const args = { projectId: 1, assetId: 1, maxWidth: 32 }
   const preview = await raw(args)
   assert.equal(preview.image.mimeType, 'image/png')

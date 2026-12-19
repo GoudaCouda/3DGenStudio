@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { jsonResult, toolHandler } from '../client.js';
+import { jsonResult, defineOperation, mcpRegistrar, OperationError } from '../client.js';
 import { normalizeVfxDoc, vfxSignature, vfxAssetDigest } from '../../vfx/doc.js';
 import { compileVfxGraph } from '../../vfx/compile.js';
 import { CATALOG } from '../../vfx/catalog.js';
@@ -85,7 +85,7 @@ function summarise(doc, compiled) {
 async function loadGraph(api, assetId) {
   const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
   if (!record?.filePath || String(record.assetTypeName || record.type || '').toLowerCase() !== 'vfx') {
-    throw new Error(`Asset ${assetId} is not a VFX effect with a stored file.`);
+    throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} is not a VFX effect with a stored file.`);
   }
   // assetUrl, not a hand-built path: a record carries `filePath`
   // ("data/assets/vfx/x.json") while a listing row carries `filename`
@@ -94,8 +94,12 @@ async function loadGraph(api, assetId) {
   return { record, doc: normalizeVfxDoc(raw) };
 }
 
-export function registerVfxTools(server, { api, notifyMutation }) {
-  server.registerTool('describe_vfx_catalog', {
+export function registerVfxTools(server, context) {
+  registerVfxOperations(mcpRegistrar(server), context);
+}
+
+export function registerVfxOperations(registerOperation, { api, notifyMutation }) {
+  registerOperation('describe_vfx_catalog', {
     title: 'Describe the VFX catalog',
     description: 'Every block, operator, context and property this build offers, with types, defaults, ranges, the value modes each property accepts and the per-engine export support. READ THIS BEFORE WRITING A GRAPH. Without it the only way to learn a block type is to read an effect that already uses one, so you can never reach a block no existing effect happens to use - and a block type, property name, mode value or Output setting that is not in this list is reported by compile_vfx_graph and then IGNORED at run time, which produces an effect that looks nearly right. A param carrying `optionsFrom` draws its values from the document instead of this list - `optionsFrom: "systems"` means the value is a system id from the graph you are writing.',
     inputSchema: {
@@ -107,7 +111,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
       detail: z.enum(['summary', 'full']).default('full')
         .describe('"summary" is id, label and blurb only - enough to choose a block, then ask again for that one.'),
     },
-  }, toolHandler(({ context, search, include, detail }) => {
+  }, defineOperation(({ context, search, include, detail }) => {
     const needle = String(search || '').trim().toLowerCase();
     const matches = (def) => !needle || [def.id, def.label, def.blurb]
       .some((text) => String(text || '').toLowerCase().includes(needle));
@@ -207,13 +211,13 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('list_vfx_assets', {
+  registerOperation('list_vfx_assets', {
     title: 'List VFX effects',
     description: 'List every particle effect in the global library, with its systems, duration and the asset slots it references. Effects are library-global rather than project-scoped, so there is no projectId: one effect routinely uses textures from several projects. Use get_vfx_graph for the full document of one of them.',
     inputSchema: {
       search: z.string().optional().describe('Case-insensitive substring of the effect name.'),
     },
-  }, toolHandler(async ({ search }) => {
+  }, defineOperation(async ({ search }) => {
     const library = await api.apiJson('GET', '/assets/library');
     const needle = String(search || '').trim().toLowerCase();
     const rows = (library.vfx || []).filter(
@@ -230,14 +234,14 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('get_vfx_graph', {
+  registerOperation('get_vfx_graph', {
     title: 'Read a VFX effect',
     description: 'Read one effect\'s complete graph document, plus a summary of its systems, its asset slots and the diagnostics it currently produces. This is the document to patch and pass back to save_vfx_graph. Blocks reference textures and meshes by SLOT KEY (e.g. "tex_spark"), resolved through the `references` table - never by asset id.',
     inputSchema: {
       assetId: z.number().int().positive().describe('The Vfx asset id, from list_vfx_assets.'),
       includeGraph: z.boolean().default(true).describe('Set false for just the summary and diagnostics, when the full ~40KB document is not needed.'),
     },
-  }, toolHandler(async ({ assetId, includeGraph }) => {
+  }, defineOperation(async ({ assetId, includeGraph }) => {
     const { record, doc } = await loadGraph(api, assetId);
     const compiled = compileVfxGraph(doc);
     return {
@@ -249,7 +253,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('compile_vfx_graph', {
+  registerOperation('compile_vfx_graph', {
     title: 'Compile a VFX graph',
     description: 'Compile a graph document WITHOUT saving it, and return the diagnostics, the statistics (peak particles, draw calls, per-engine support) and optionally the IR. Pure and fast. Use it before save_vfx_graph: it reports exactly what the editor\'s diagnostics strip would show an author - capacity overflow with the arithmetic, a missing Output, a block in a stage that cannot run it, a value that varies faster than its stage allows.',
     inputSchema: {
@@ -258,8 +262,8 @@ export function registerVfxTools(server, { api, notifyMutation }) {
       engineTarget: z.enum(['unity', 'unreal']).optional().describe('Also report which blocks will not survive export to this engine.'),
       includeIr: z.boolean().default(false).describe('Return the compiled IR. Large - only useful when inspecting what an importer plugin would receive.'),
     },
-  }, toolHandler(async ({ graph, assetId, engineTarget, includeIr }) => {
-    if (!graph && !assetId) throw new Error('Pass either `graph` or `assetId`.');
+  }, defineOperation(async ({ graph, assetId, engineTarget, includeIr }) => {
+    if (!graph && !assetId) throw new OperationError('INVALID_ARGUMENT', 'Pass either `graph` or `assetId`.');
     const doc = graph ? normalizeVfxDoc(graph) : (await loadGraph(api, assetId)).doc;
     const compiled = compileVfxGraph(doc, { engineTarget: engineTarget || null });
     return {
@@ -283,13 +287,13 @@ export function registerVfxTools(server, { api, notifyMutation }) {
   // These two tools are the install-on-open path, made explicit.
   // -------------------------------------------------------------------------
 
-  server.registerTool('list_vfx_sprites', {
+  registerOperation('list_vfx_sprites', {
     title: 'List the bundled VFX sprite pack',
     description: 'The sprites and debris meshes that ship with the app, ready to use as particle textures. '
       + 'These are NOT in the asset library until something installs them - call install_vfx_sprite to get an '
       + 'asset id you can reference. Says which are already installed.',
     annotations: { readOnlyHint: true },
-  }, toolHandler(async () => {
+  }, defineOperation(async () => {
     const [pack, library] = await Promise.all([
       api.apiJson('GET', '/vfx/preset-assets'),
       api.apiJson('GET', '/assets/library'),
@@ -314,7 +318,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('install_vfx_sprite', {
+  registerOperation('install_vfx_sprite', {
     title: 'Install a bundled sprite into the library',
     description: 'Copy one bundled sprite or debris mesh into the asset library and return its asset id. '
       + 'Idempotent: if it is already there the existing id comes back and nothing is uploaded. '
@@ -322,7 +326,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     inputSchema: {
       file: z.string().min(1).describe('A `file` value from list_vfx_sprites, e.g. "ring.png".'),
     },
-  }, toolHandler(async ({ file }) => {
+  }, defineOperation(async ({ file }) => {
     const pack = await api.apiJson('GET', '/vfx/preset-assets');
     const entry = (pack?.assets || []).find((a) => a.file === file);
     if (!entry) {
@@ -360,7 +364,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     return { assetId, ref: `asset:${assetId}`, name, kind: entry.kind, installed: true };
   }));
 
-  server.registerTool('set_vfx_texture', {
+  registerOperation('set_vfx_texture', {
     title: 'Point a VFX texture slot at an asset',
     description: 'Wire an image or mesh asset into a graph, and return the patched graph to pass on to '
       + 'save_vfx_graph. THIS IS TWO COUPLED EDITS and doing one of them is the common mistake: the block '
@@ -378,7 +382,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
         .describe('Also point this block\'s texture/mesh property at the slot. Omit if the blocks already name it.'),
       prop: z.string().optional().describe('Which property on that block (default: the block\'s only asset property).'),
     },
-  }, toolHandler(async ({ graph, slot, assetId, kind, colorSpace, blockId, prop }, extra) => {
+  }, defineOperation(async ({ graph, slot, assetId, kind, colorSpace, blockId, prop }, extra) => {
     // A MISSING ASSET IS AN ANSWER, NOT A CRASH. The record route replies with a
     // plain-text 404, so letting it throw hands the caller a parse error where
     // "there is no asset 999" would have told them what to do.
@@ -455,7 +459,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
   // step reported numbers, and no number answers "does this look like an
   // explosion". An effect that can only be measured can only be guessed at.
   // -------------------------------------------------------------------------
-  server.registerTool('render_vfx_preview', {
+  registerOperation('render_vfx_preview', {
     title: 'Render a VFX effect to images',
     description: 'SEE an effect: simulates it and returns PNG frames, so you can judge what you built instead of '
       + 'inferring it from particle counts. Defaults to four moments across the effect, because a one-shot is empty '
@@ -482,7 +486,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
         .describe('Multiple of the effect radius. Default 2.6 - raise it if the effect fills the frame.'),
     },
     annotations: { readOnlyHint: true },
-  }, toolHandler(async ({
+  }, defineOperation(async ({
     graph, assetId, times, width, height, azimuth, elevation, distance, filmstrip,
   } = {}) => {
     let doc = graph;
@@ -541,7 +545,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     ] };
   }, error => jsonResult({ error: error?.message || 'Failed to render a preview' })));
 
-  server.registerTool('save_vfx_graph', {
+  registerOperation('save_vfx_graph', {
     title: 'Save a VFX effect',
     description: 'Create a new effect or overwrite an existing one. Pass assetId to save in place (the id and any deep links survive); omit it to create a new library effect. The document is normalised and its reference digest is written to the asset metadata, so project export carries its textures. NOTE: this does not render a thumbnail - only the editor can, since that needs a GPU - so a new effect shows a placeholder card until someone opens and saves it there. Compile first with compile_vfx_graph unless you mean to save something unfinished.',
     inputSchema: {
@@ -549,7 +553,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
       name: z.string().min(1).max(200).optional().describe('Effect name. Defaults to the graph\'s own name.'),
       assetId: z.number().int().positive().optional().describe('Overwrite this effect. Omit to create a new one.'),
     },
-  }, toolHandler(async ({ graph, name, assetId }) => {
+  }, defineOperation(async ({ graph, name, assetId }) => {
     const doc = normalizeVfxDoc({ ...graph, ...(name ? { name } : {}) });
     const safeName = String(name || doc.name || 'Effect').trim() || 'Effect';
     // THE SAME DIGEST THE EDITOR WRITES, from the same function. An
@@ -569,7 +573,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     if (assetId) {
       const record = await api.apiJson('GET', '/assets/record', { query: { assetId } });
       if (String(record?.assetTypeName || record?.type || '').toLowerCase() !== 'vfx') {
-        throw new Error(`Asset ${assetId} is not a VFX effect.`);
+        throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} is not a VFX effect.`);
       }
       // The replace dialect: ONE `payload` JSON part. library-upload takes loose
       // fields instead, and getting the two the wrong way round produces a 400
@@ -596,7 +600,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('export_vfx_bundle', {
+  registerOperation('export_vfx_bundle', {
     title: 'Export a VFX bundle',
     description: 'Build the engine export bundle for one effect: the manifest (graph, compiled IR, engine mapping table, resolved references, warnings) plus the list of files an importer needs. A PLAN, not an archive - each file is listed by storagePath, and the caller fetches the bytes over HTTP, which is what makes this work against a shared server. Unity and Unreal importer plugins read the IR, not the graph. A missing texture is a warning and the export still succeeds, because a half-authored effect is the normal case.',
     inputSchema: {
@@ -604,7 +608,7 @@ export function registerVfxTools(server, { api, notifyMutation }) {
       engineTarget: z.enum(['unity', 'unreal']).optional().describe('Also list exactly what this engine cannot take intact, instead of the whole compatibility table.'),
       includeManifest: z.boolean().default(false).describe('Return the full manifest. It embeds the graph AND the IR AND the mapping table, so it is large - the default returns the file list, the warnings and the summary only.'),
     },
-  }, toolHandler(async ({ assetId, engineTarget, includeManifest }) => {
+  }, defineOperation(async ({ assetId, engineTarget, includeManifest }) => {
     const bundle = await api.apiJson('GET', `/assets/${assetId}/vfx-export-plan`, {
       query: engineTarget ? { engineTarget } : {},
     });

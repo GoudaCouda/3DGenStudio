@@ -25,12 +25,22 @@ export function localFileName(name) {
       /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) invalid()
 }
 
+export function localFolder(folder) {
+  absoluteFolder(folder)
+  if (!path.isAbsolute(folder) || (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder))) invalid()
+}
+
 export function localSource(file) {
-  absoluteFolder(file)
-  if (!path.isAbsolute(file) || /[\\/]$/.test(file) ||
-      (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(file))) invalid()
+  localFolder(file)
+  if (/[\\/]$/.test(file)) invalid()
   localFileName(path.basename(file))
-  if (!fs.statSync(fs.realpathSync(file)).isFile()) invalid()
+  try {
+    if (!fs.statSync(fs.realpathSync(file)).isFile()) invalid()
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) invalid()
+    if (['EACCES', 'EPERM'].includes(error.code)) throw new StudioError('ACCESS_DENIED', 'local source')
+    throw error
+  }
 }
 
 // The storage layer recognizes both slash styles and a legacy ./ prefix.

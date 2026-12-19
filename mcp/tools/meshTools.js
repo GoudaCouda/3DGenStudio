@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
-import { toolHandler, createProgressReporter, withAssetUrls, findProjectAsset } from '../client.js';
+import { defineOperation, mcpRegistrar, OperationError, createProgressReporter, withAssetUrls, findProjectAsset } from '../client.js';
 import { runShapeRigTask } from '../../animation/shapeRig.js';
 
 // Local mesh services behind the Node proxy. auto_uv/auto_retopo/repair/
@@ -203,7 +203,7 @@ const COLLISION_OPTIONS = {
 async function loadMeshAsset(api, projectId, assetId) {
   const asset = await findProjectAsset(api, projectId, assetId);
   if (asset.type && String(asset.type).toLowerCase() !== 'mesh') {
-    throw new Error('Select a mesh asset from this project.');
+    throw new OperationError('INVALID_ARGUMENT', 'Select a mesh asset from this project.');
   }
   const assetFile = asset.filename || asset.filePath;
   const buffer = await api.fetchAssetBuffer(assetFile);
@@ -297,7 +297,7 @@ async function runMeshOperation(api, notifyMutation, args, extra) {
 
   // FBX conversion is an export, not an editable asset — write it to disk.
   if (operation === 'convert_fbx') {
-    if (!targetFolder) throw new Error('convert_fbx requires targetFolder (absolute folder to write the .fbx into).');
+    if (!targetFolder) throw new OperationError('INVALID_ARGUMENT', 'convert_fbx requires targetFolder (absolute folder to write the .fbx into).');
     const fbxName = `${(name || asset.name || 'mesh').replace(/\.[^.]*$/, '')}.fbx`;
     const written = await writeFilesToFolder(api, targetFolder, [{ buffer: resultBuffer, name: fbxName }], extra);
     await reportProgress(100, 100, 'FBX written');
@@ -354,10 +354,14 @@ function errorResult(err) {
 }
 
 function previewHandler(operation) {
-  return toolHandler(operation, ({ png, result }) => imageAndJson(png, result), errorResult);
+  return defineOperation(operation, ({ png, result }) => imageAndJson(png, result), errorResult);
 }
 
-export function registerMeshToolTools(server, { api, notifyMutation }) {
+export function registerMeshToolTools(server, context) {
+  registerMeshToolOperations(mcpRegistrar(server), context);
+}
+
+export function registerMeshToolOperations(registerOperation, { api, notifyMutation }) {
   const meshTarget = {
     projectId: z.number().int(),
     assetId: z.number().int().describe('Mesh asset id (from list_assets)')
@@ -367,7 +371,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     name: z.string().optional().describe('Name for the saved result')
   };
 
-  server.registerTool('run_mesh_tool', {
+  registerOperation('run_mesh_tool', {
     title: 'Run mesh tool',
     description: 'Run a local mesh-processing tool on a project mesh asset and save the result. Operations: auto_uv (UV unwrap), auto_retopo (retopology), repair (fix non-manifold geometry), auto_rig (skeleton + skin weights), optimize (gltfpack simplification), convert_fbx (GLB→FBX via headless Blender; requires targetFolder), pivot (move the pivot to the ground or the bbox centre). NOTE: every one of these has a dedicated tool that documents and validates its options — auto_uv_mesh, auto_retopo_mesh, repair_mesh, auto_rig_mesh, optimize_mesh, convert_mesh_fbx, move_mesh_pivot — prefer those. Here the options ride along as a free-form object and unset keys fall back to service defaults. Requires the Python mesh-tools service (auto_uv/auto_retopo/repair/convert_fbx) or rigging service (auto_rig) to be running — in the desktop app start them from Settings. Results save as a new version of the asset by default.',
     inputSchema: {
@@ -377,9 +381,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       ...saveFields,
       targetFolder: z.string().optional().describe('convert_fbx only: absolute folder to write the .fbx file into')
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, args, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, args, extra)));
 
-  server.registerTool('auto_uv_mesh', {
+  registerOperation('auto_uv_mesh', {
     title: 'Auto UV unwrap',
     description: 'UV-unwrap a project mesh asset with the Python mesh-tools service (:8200) and save the result as a new version. Every autouv.unwrap() parameter is exposed under `options` with its range and default — set the ones you need; omitted keys use the documented default. Streams progress. Requires the Python mesh-tools service running (start it from Settings in the desktop app).',
     inputSchema: {
@@ -387,9 +391,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(AUTO_UV_OPTIONS).default({}).describe('Auto UV unwrap parameters. Any subset may be set; unset keys use their default.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_uv' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_uv' }, extra)));
 
-  server.registerTool('auto_retopo_mesh', {
+  registerOperation('auto_retopo_mesh', {
     title: 'Auto retopology',
     description: 'Rebuild clean topology on a project mesh asset with the Python mesh-tools service (:8200) and save the result as a new version. Every autoretopo.RetopoConfig field is exposed under `options` with its range and default — set the ones you need; omitted keys use the documented default. The shell_* options apply only when watertight=true. Streams progress. Requires the Python mesh-tools service running (start it from Settings in the desktop app). Retopology DELETES the surface detail it smooths away — follow it with bake_mesh_maps against the original mesh to capture that detail as a normal map.',
     inputSchema: {
@@ -397,9 +401,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(AUTO_RETOPO_OPTIONS).default({}).describe('Auto retopology parameters. Any subset may be set; unset keys use their default.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_retopo' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_retopo' }, extra)));
 
-  server.registerTool('repair_mesh', {
+  registerOperation('repair_mesh', {
     title: 'Repair mesh topology',
     description: 'Fix non-manifold geometry on a project mesh asset with the Python mesh-tools service (:8200) — weld coincident verts, drop duplicate/degenerate faces, then remove or split the offending faces and optionally seal the small holes that opens. Targeted cleanup that does NOT rebuild the topology (use auto_retopo_mesh for that). Keep preserve_uv on to save the texture mapping. Streams progress; saves as a new version.',
     inputSchema: {
@@ -407,9 +411,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(REPAIR_OPTIONS).default({}).describe('Repair parameters. Any subset may be set; unset keys use their default.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'repair' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'repair' }, extra)));
 
-  server.registerTool('auto_rig_mesh', {
+  registerOperation('auto_rig_mesh', {
     title: 'Auto rig',
     description: 'Generate a skeleton and skin weights for a project mesh asset with the rigging service (SkinTokens/TokenRig, :8300) and save the rigged mesh as a new version. Works best on a single connected humanoid/creature in a roughly A- or T-pose. Keep rename_bones on "mixamo" if the rig will drive retargeted animations. Streams progress. Requires the rigging service running (start it from Settings in the desktop app) — it needs a GPU/ML stack, so it is a heavier dependency than the mesh-tools service.',
     inputSchema: {
@@ -417,9 +421,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(AUTO_RIG_OPTIONS).default({}).describe('Auto Rig parameters. Any subset may be set; unset keys use their default.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_rig' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'auto_rig' }, extra)));
 
-  server.registerTool('optimize_mesh', {
+  registerOperation('optimize_mesh', {
     title: 'Optimize / simplify mesh',
     description: 'Simplify a project mesh asset with the bundled gltfpack (meshoptimizer) binary and save the result as a new version. Runs in the app backend, so it needs no Python service. IMPORTANT: the requested ratio is often NOT met — always read stats.seam_limited and stats.achieved_ratio rather than assuming it was. When it falls short, raise simplify_error first (it is the cap that binds on most meshes, and it costs nothing in normals or UVs); only reach for allow_seam_breaking if the mesh still will not budge, because that welds attribute seams and reassigns both UVs and normals. To simplify AND keep the look, bake_mesh_maps the original detail onto the result afterwards. For a whole LOD chain use generate_lods instead.',
     inputSchema: {
@@ -427,9 +431,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(OPTIMIZE_OPTIONS).default({}).describe('Simplification parameters.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'optimize' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'optimize' }, extra)));
 
-  server.registerTool('convert_mesh_fbx', {
+  registerOperation('convert_mesh_fbx', {
     title: 'Convert mesh to FBX',
     description: 'Convert a project mesh asset to FBX with headless Blender (Python mesh-tools service) and write it into an absolute folder on this machine. Preserves the skeleton and writes one animation take per clip. The preset tunes the file for the target engine\'s import pipeline. This is an EXPORT — the FBX is written to disk, not saved back as an asset. For a plain GLB copy use export_mesh.',
     inputSchema: {
@@ -438,9 +442,9 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(CONVERT_OPTIONS).default({}).describe('FBX conversion parameters.'),
       name: z.string().optional().describe('Base name for the .fbx (defaults to the asset name)')
     }
-  }, toolHandler((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'convert_fbx' }, extra)));
+  }, defineOperation((args, extra) => runMeshOperation(api, notifyMutation, { ...args, operation: 'convert_fbx' }, extra)));
 
-  server.registerTool('move_mesh_pivot', {
+  registerOperation('move_mesh_pivot', {
     title: 'Move mesh pivot',
     description: 'Move a project mesh asset\'s pivot to where an engine expects it, and save the result as a new version. "ground_pivot" drops the mesh onto Y=0 centred on X/Z — a prop that snaps to the floor when placed; "centre_pivot" puts the bounding-box centre on the origin, so the asset rotates about itself. This is the fix for an inspect_mesh pivot failure. Runs in the app backend with no service dependency, and edits the glTF node graph only, so skins, animations, and textures are preserved and any rig moves with the mesh. When the pivot is already in place nothing is saved and the response says so.',
     inputSchema: {
@@ -448,14 +452,14 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       mode: z.enum(['ground_pivot', 'centre_pivot']).default('ground_pivot').describe('Where to put the pivot: on the ground under the mesh, or at the bounding-box centre.'),
       ...saveFields
     }
-  }, toolHandler((args, extra) => runMeshOperation(
+  }, defineOperation((args, extra) => runMeshOperation(
     api,
     notifyMutation,
     { ...args, operation: 'pivot', options: { mode: args.mode || 'ground_pivot' } },
     extra
   )));
 
-  server.registerTool('transfer_rig', {
+  registerOperation('transfer_rig', {
     title: 'Transfer rig between meshes',
     description: 'Copy a rigged mesh\'s skeleton and skin weights onto an UNRIGGED mesh of the same character, and save the result as a new version. This is the deterministic alternative to auto_rig_mesh: it needs no GPU and no service, takes seconds, and — because it reuses an existing skeleton rather than generating a new one — it keeps every bone name, correction and saved bone mapping that skeleton already had. Use it for a retopologised or LOD version of an already-rigged asset, or to put the rig back after an edit rebuilt the topology and dropped the weights. Weights are sampled from the nearest point on the source surface (barycentric, then smoothed), so the two meshes MUST be the same character in the same space: a source that merely sits at a different pivot is re-centred automatically, and one that is uniformly larger or smaller (the same character simplified or re-exported in other units) is scaled onto the target as well, with the skeleton — but a source whose axes differ by DIFFERENT factors, or that barely overlaps, is refused rather than producing a rig that binds every vertex to whatever bone faces it. stats.rescaled_by reports the factor applied, 0 when none was. The target\'s materials, images and UVs are preserved byte-for-byte — only the skeleton, a skin, and two vertex attributes are added. Read stats.far_sample_fraction: it is how far the furthest vertex had to reach for its weights, as a fraction of the mesh size, and anything much above 0.05 means the two surfaces are not really the same shape there (a limb the source does not have, usually). NOTE: animations are not carried over by this tool — clips live with the skeleton in the editor and in saved animation files, not in the target\'s glTF.',
     inputSchema: {
@@ -465,7 +469,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       smooth_iters: z.number().int().min(0).max(4).default(2).describe('Averaging passes over the transferred weights. Softens the hard line a sparse mesh picks up where the nearest source point flips from one bone to another; too much washes small parts toward one bone.'),
       ...saveFields
     }
-  }, toolHandler(async ({ projectId, assetId, sourceAssetId, smooth_iters = 2, saveMode = 'version', name }, extra) => {
+  }, defineOperation(async ({ projectId, assetId, sourceAssetId, smooth_iters = 2, saveMode = 'version', name }, extra) => {
     const reportProgress = createProgressReporter(extra);
     const target = await loadMeshAsset(api, projectId, assetId);
     const source = await loadMeshAsset(api, projectId, sourceAssetId);
@@ -510,7 +514,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('inspect_mesh', {
+  registerOperation('inspect_mesh', {
     title: 'Game-Ready check',
     description: 'Check a project mesh asset against engine-readiness budgets and return the report — triangle count, UV coverage and overlap, texel density, material/draw-call count, scale sanity, non-manifold geometry, and pivot placement. READ-ONLY: it never modifies the mesh. Each finding carries a pass/warn/fail status and, where one exists, the tool that fixes it (repair_mesh, auto_uv_mesh, auto_retopo_mesh, optimize_mesh, move_mesh_pivot). Set expect_ground_pivot for props and characters. Requires the Python mesh-tools service running.',
     inputSchema: {
@@ -518,7 +522,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       options: z.object(INSPECT_OPTIONS).default({}).describe('Budgets the check grades against. Any subset may be set; unset keys use their default.')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(async ({ projectId, assetId, options = {} }) => {
+  }, defineOperation(async ({ projectId, assetId, options = {} }) => {
     const { asset, buffer, fileName } = await loadMeshAsset(api, projectId, assetId);
     const form = new FormData();
     form.append('meshFile', meshBlob(buffer), fileName);
@@ -544,7 +548,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     return { assetId: asset.id, assetName: asset.name, ...report, checks };
   }));
 
-  server.registerTool('bake_mesh_maps', {
+  registerOperation('bake_mesh_maps', {
     title: 'Bake high-to-low texture maps',
     description: 'Bake a high-poly mesh\'s detail onto a low-poly one and save the resulting texture maps as project IMAGE assets. This is what makes auto_retopo_mesh and optimize_mesh non-destructive: on their own they return clean topology with the detail deleted, and baking captures that detail as a normal map so the low-poly still reads as the high-poly. The low-poly target MUST have UVs — run auto_uv_mesh first if inspect_mesh reports none. When two or more of ao/roughness/metallic are baked, a packed "orm" texture is returned as well (the layout glTF expects). Streams progress; a 2048px bake takes minutes. Requires the Python mesh-tools service running. ALWAYS read stats.coverage — it is the fraction of the target\'s UV layout the rays actually reached, and a bake that hit a fraction of the mesh still returns a full set of plausible-looking PNGs with the rest blank. Anything below ~0.95 means the source does not match the target (check stats.alignment) or the cage extrusion is too small for detail that sticks out. NOTE: this returns the MAPS — attaching them to the mesh\'s material is a Mesh Editor (browser) operation, so over MCP use them as workflow inputs or wire them up in the engine.',
     inputSchema: {
@@ -555,7 +559,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       save: z.boolean().default(true).describe('Save each baked map as a project image asset.'),
       targetFolder: z.string().optional().describe('Also write the baked PNGs into this absolute folder.')
     }
-  }, toolHandler(async ({ projectId, assetId, sourceAssetId, options = {}, save = true, targetFolder }, extra) => {
+  }, defineOperation(async ({ projectId, assetId, sourceAssetId, options = {}, save = true, targetFolder }, extra) => {
     const reportProgress = createProgressReporter(extra);
     const low = await loadMeshAsset(api, projectId, assetId);
     const high = await loadMeshAsset(api, projectId, sourceAssetId);
@@ -581,7 +585,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       buffer: Buffer.from(base64, 'base64'),
       fileName: `${base}_${map}.png`
     }));
-    if (!maps.length) throw new Error('The bake returned no maps.');
+    if (!maps.length) throw new OperationError('INVALID_RESPONSE', 'The bake returned no maps.');
 
     await reportProgress(92, 100, `Saving ${maps.length} map(s)`);
 
@@ -612,7 +616,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('generate_lods', {
+  registerOperation('generate_lods', {
     title: 'Generate LOD chain',
     description: 'Build a level-of-detail chain from a project mesh asset with the bundled gltfpack binary. Each level is simplified from the ORIGINAL mesh, not from the level above it — chaining compounds the error. Ratios are ordered LOD0 → LODn; a ratio of 1 means "the source untouched", so the conventional chain starts with 1. Levels are saved as versions of the asset named "<name> LOD<n>" and/or written to a folder. The same caveats as optimize_mesh apply: read seam_limited on each level, and raise simplify_error before allow_seam_breaking. Runs in the app backend, so no Python service is needed. To keep the silhouette readable at distance, bake_mesh_maps each reduced level against the original.',
     inputSchema: {
@@ -626,7 +630,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       save: z.boolean().default(true).describe('Save each reduced level as a new version of the asset.'),
       targetFolder: z.string().optional().describe('Also write the chain as <name>_LOD<n>.glb into this absolute folder.')
     }
-  }, toolHandler(async ({
+  }, defineOperation(async ({
     projectId, assetId, ratios,
     allow_seam_breaking: allowSeamBreaking = false,
     simplify_error: simplifyError = 0.05,
@@ -691,7 +695,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('generate_collision', {
+  registerOperation('generate_collision', {
     title: 'Generate collision hulls',
     description: 'Generate convex collision hulls for a project mesh asset with the Python mesh-tools service and save them as a SEPARATE mesh asset (a collider is a sibling of the render mesh, not a new version of it). Returns a GLB scene with one node per hull. "convex_hull", "box", and "sphere" are instantaneous single primitives; "decomposition" runs CoACD to approximate a concave shape with several convex parts — the right answer for anything with a cavity, but it costs tens of seconds regardless of triangle count. Engine-specific hull naming (Unreal UCX) happens at export time in the app, not here. Streams progress.',
     inputSchema: {
@@ -700,7 +704,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       save: z.boolean().default(true).describe('Save the hulls as a new project mesh asset named "<name> (collision)".'),
       targetFolder: z.string().optional().describe('Also write the hull GLB into this absolute folder.')
     }
-  }, toolHandler(async ({ projectId, assetId, options = {}, save = true, targetFolder }, extra) => {
+  }, defineOperation(async ({ projectId, assetId, options = {}, save = true, targetFolder }, extra) => {
     const reportProgress = createProgressReporter(extra);
     const { asset, buffer, fileName } = await loadMeshAsset(api, projectId, assetId);
     await reportProgress(5, 100, `Generating collision for ${asset.name || 'mesh'}`);
@@ -744,7 +748,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     return { stats: done.stats || null, savedAsset, written };
   }));
 
-  server.registerTool('export_mesh', {
+  registerOperation('export_mesh', {
     title: 'Export mesh file',
     description: 'Copy a project mesh asset\'s file (GLB passthrough) into an absolute folder on this machine. For engine FBX exports (Unity/Unreal) use convert_mesh_fbx instead; for a LOD chain or collision hulls, pass targetFolder to generate_lods / generate_collision.',
     inputSchema: {
@@ -753,7 +757,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
       folder: z.string().min(1).describe('Absolute output folder'),
       fileName: z.string().optional().describe('Output file name (defaults to the asset\'s stored file name)')
     }
-  }, toolHandler(async ({ projectId, assetId, folder, fileName }, extra) => {
+  }, defineOperation(async ({ projectId, assetId, folder, fileName }, extra) => {
     const { buffer, fileName: storedName } = await loadMeshAsset(api, projectId, assetId);
     return writeFilesToFolder(api, folder, [{ buffer, name: fileName || storedName }], extra);
   }));
@@ -767,7 +771,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
   };
   const readingOf = ({ by, minPart }) => ({ ...(by ? { by } : {}), ...(minPart !== undefined ? { minPart } : {}) });
 
-  server.registerTool('describe_mesh', {
+  registerOperation('describe_mesh', {
     title: 'See a mesh as its parts',
     description: 'READ a mesh made of several pieces before rigging, animating or editing it: every part (a named object of the file, or a connected island of '
       + 'the surface) in its own colour with its NUMBER on it, from 4 views, plus a table - name, material, triangles, share of the surface, centre and size '
@@ -804,7 +808,7 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
   }));
 
   const vec3 = z.tuple([z.number(), z.number(), z.number()]);
-  server.registerTool('edit_mesh_parts', {
+  registerOperation('edit_mesh_parts', {
     title: 'Edit a mesh by its parts',
     description: 'Change a mesh part by part, in ONE call, and save a new version (materials, UVs, textures, skin weights and clips are kept): '
       + 'delete parts (a stand, a ground plate, a stray piece), keep only some, remove debris specks, move / rotate / scale / mirror parts (world space, '
@@ -837,10 +841,10 @@ export function registerMeshToolTools(server, { api, notifyMutation }) {
     const { projectId, assetId, saveMode = 'version', name } = args;
     const ops = {};
     for (const key of ['delete', 'keep', 'deleteSpecks', 'transform', 'separate', 'rename']) if (args[key] !== undefined) ops[key] = args[key];
-    if (!Object.keys(ops).length) throw new Error('Nothing to do: give at least one of delete, keep, deleteSpecks, transform, separate, rename.');
+    if (!Object.keys(ops).length) throw new OperationError('INVALID_ARGUMENT', 'Nothing to do: give at least one of delete, keep, deleteSpecks, transform, separate, rename.');
     const reportProgress = createProgressReporter(extra);
     const { asset, buffer } = await loadMeshAsset(api, projectId, assetId);
-    if (!/\.glb$/i.test(String(asset.filename || asset.filePath))) throw new Error('edit_mesh_parts edits GLB meshes.');
+    if (!/\.glb$/i.test(String(asset.filename || asset.filePath))) throw new OperationError('INVALID_ARGUMENT', 'edit_mesh_parts edits GLB meshes.');
     await reportProgress(20, 100, 'Editing the parts');
     const profile = await readRigProfile(api, asset.id);
     const result = await runShapeRigTask('edit', { buffer, reading: readingOf(args), ops, profile });

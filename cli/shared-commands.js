@@ -1,4 +1,4 @@
-import { collectOperations, parseOperationInput, operationSchema, createCliApi } from './shared-operations.js'
+import { collectOperations, parseOperationInput, operationSchema, createCliApi, operationFailure } from './shared-operations.js'
 import { StudioError } from './studio.js'
 
 export function sharedCommands(register, idFields = []) {
@@ -26,11 +26,16 @@ export function sharedCommands(register, idFields = []) {
         if (isDestructive(validated) && !flags?.confirm && !flags?.dryRun) throw new StudioError('INVALID_ARGUMENT', 'cli')
         options.validate?.(validated, flags)
         return validated
-      } catch {
-        throw new StudioError('INVALID_ARGUMENT', 'cli')
+      } catch (error) {
+        const expected = operationFailure(error, name)
+        if (!(expected instanceof StudioError) || expected.code !== 'INVALID_ARGUMENT') throw expected
+        const failure = new StudioError('INVALID_ARGUMENT', 'cli')
+        if (expected.issues) failure.issues = expected.issues
+        throw failure
       }
     }
     return {
+      operationName: name,
       inputSchema: operationSchema({ ...definition, schema }),
       outputFields: options.outputFields ?? [],
       outputFormats: options.outputFormats ?? ['json'],
@@ -39,13 +44,23 @@ export function sharedCommands(register, idFields = []) {
       description: options.description ?? definition.description,
       sideEffect: options.sideEffect,
       validate,
+      prepare: options.prepare,
       async run(studio, input) {
         const execute = async (rawInput, context) => {
           const api = studio ? createCliApi(studio.origin, { writeTimeoutMs: options.writeTimeoutMs }) : undefined
           const operation = collectOperations(register, api)[name]
-          return operation.operation(parseOperationInput(operation, takesConfirmation ? { ...rawInput, confirm: true } : rawInput), context)
+          try {
+            return await operation.operation(parseOperationInput(operation, takesConfirmation ? { ...rawInput, confirm: true } : rawInput), context)
+          } catch (error) {
+            throw operationFailure(error, name)
+          }
         }
-        return options.run ? options.run(studio, input, execute) : execute(input)
+        try {
+          return options.run ? await options.run(studio, input, execute) : await execute(input)
+        } catch (error) {
+          if (error instanceof StudioError) throw error
+          throw new StudioError('INTERNAL_ERROR', name)
+        }
       },
     }
   }

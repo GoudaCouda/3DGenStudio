@@ -1,6 +1,6 @@
 # Studio CLI
 
-The CLI provides project and settings operations, system statistics and asset operations for a running 3D Gen Studio backend. It requires Node.js 20 or later and uses Studio's existing HTTP API. Run commands from the repository root. No additional dependencies or build step are needed.
+The CLI provides Studio's project, asset, workflow, generation, mesh, batch, animation, building, tree, VFX and settings operations. It requires Node.js 20 or later and uses Studio's existing HTTP API and local graph compilers. Run commands from the repository root. No additional dependencies or build step are needed.
 
 ## List and summarize projects
 
@@ -181,7 +181,7 @@ printf '%s\n' '{"workflowId":9,"projectId":12,"inputs":{"6.image":8},"timeoutSec
 
 Replace the example IDs and parameter key with values from Studio. File-valued parameters accept the numeric asset ID, including the exact edit or version, or a CLI-local absolute file path in `fileInputs`. Explicit inputs override graph wiring. You can omit file bindings already supplied by the target node's incoming connections. Connect those nodes before running. In a graph project use `nodeId` to place outputs. In Kanban use the selected card's `cardId`.
 
-Use `--dry-run` for local validation without queueing. Saved workflow compatibility, server-side file access and service availability are checked during execution. Inspection and import accept one source, either `workflowJson` or an absolute local `.json` or `.3dgw` file. Import uses the selected outputs or the bundle's configuration.
+Use `--dry-run` for local validation without queueing. Import validates and parses the supplied local file or inline graph before discovery, including during a dry run. Saved workflow compatibility, server-side file access and service availability are checked during execution. Inspection and import accept one source, either `workflowJson` or an absolute local `.json` or `.3dgw` file. Import uses the selected outputs or the bundle's configuration.
 
 If the wait expires, the run returns `status:"running"` and a `promptId`. A lost queue response or progress stream can also carry a `promptId` in the error object on stderr. Query `workflows status` with `{"promptId":"<returned-id>"}` on the same Studio origin. Supply the original `tags` if they still need applying. A missing or expired server snapshot returns `unknown`. Check project assets and graph placement before requeueing. A status call can fetch results and apply tags but does not replay graph placement. The server's saved asset links and parent relationships can still be inspected. If generation completed but placement could not be confirmed, the run returns its assets with a warning.
 
@@ -297,7 +297,7 @@ printf '%s\n' '{"assetId":42,"engineTarget":"unity"}' | node cli/index.js vfx ex
 node cli/index.js --base-url http://127.0.0.1:3001 projects list --fields id,name --output ndjson
 ```
 
-Successful operations emit JSON on stdout. `--fields` selects documented top-level object keys or fields of each row in a flat list. For the library, it selects collection names. `--output ndjson` emits one compact JSON line per row for `projects list` and `assets list`. Empty NDJSON lists emit zero lines with exit 0. The server currently returns whole collections, so NDJSON formats those returned rows locally.
+Successful operations emit JSON on stdout. `--fields` selects documented top-level object keys or fields of each row in a flat list. Mutation responses preserve status, prompt IDs, recovery and warning fields when present. For the library, it selects collection names. `--output ndjson` emits one compact JSON line per row for `projects list` and `assets list`. Empty NDJSON lists emit zero lines with exit 0. The server currently returns whole collections, so NDJSON formats those returned rows locally.
 
 ## Connection discovery
 
@@ -316,7 +316,7 @@ The first three explicit targets are authoritative. Runtime files supply valid l
 
 ## Errors and exit status
 
-Failure emits a JSON object on stderr with `code`, `operation`, `message` and HTTP `status` when available.
+Failure emits a JSON object on stderr with `code`, `operation`, `message` and HTTP `status` when available. Schema validation failures can include `issues` with input field paths and validation codes.
 
 | Exit | Interpretation |
 | --- | --- |
@@ -324,6 +324,12 @@ Failure emits a JSON object on stderr with `code`, `operation`, `message` and HT
 | 1 | Non-retryable failure, such as invalid input, access denial, missing resource, cancellation or another non-retryable HTTP status |
 | 2 | Potentially recoverable failure, such as timeout, unreachable Studio, invalid response, HTTP 408, 429, 5xx or internal failure |
 
-For `UNREACHABLE` or `TIMEOUT`, check the intended Studio instance and start it if needed before retrying. For `ACCESS_DENIED` or `ABORTED`, stop. Other failures should be investigated using the structured error. A successful empty inventory is distinct from a failed command.
+For connection failures before execution, verify the intended Studio instance. A potentially recoverable failure after a mutating command starts has `retrySafe:false`. Check project, asset or local output state and use any supplied `promptId` or `recovery` object before repeating the command. For `ACCESS_DENIED` or `ABORTED`, stop. Other failures should be investigated using the structured error. A successful empty inventory is distinct from a failed command.
+
+### Existing backend limitations
+
+- Completed provider result polls can save duplicate assets. Use one poller, stop after completion and inspect saved assets before recovering an uncertain result.
+- Batch busy checks cannot reserve a project across separate CLI processes. Use one batch runner per project and await completion before editing the recipe.
+- External mutation events are published by the in-process MCP and agent hosts. Standalone CLI changes use the REST API, so an open Studio page may require a refresh to reflect them.
 
 The `status`, `projects list` and selected project summary examples also serve as a smoke test with a running Studio instance.

@@ -4,6 +4,7 @@ import { commands, describe, validateInput } from './commands.js'
 import { Studio, StudioError } from './studio.js'
 
 const maxInputBytes = 1024 * 1024
+let mutationStarted = false
 const usage = [
   'Usage: node cli/index.js [--base-url <origin>] <command> [--json <object|->]',
   '       [--fields <comma-separated-fields>] [--output json|ndjson]',
@@ -94,9 +95,15 @@ function outputOptions(command, values) {
   return { output, fields }
 }
 
-function projectFields(result, fields) {
+function projectFields(result, fields, mutates) {
   if (!fields) return result
-  const select = row => Object.fromEntries(fields.map(field => [field, row[field]]))
+  const select = row => {
+    // A field mask must not hide recovery instructions or partial-success warnings.
+    const essential = mutates ? ['status', 'promptId', 'recovery', 'warnings', 'tagWarnings', 'note', 'notes', 'stopped'] : []
+    if (mutates && (row.status === 'partial' || row.outstanding > 0)) essential.push('cells')
+    const selected = new Set([...fields, ...essential.filter(key => Object.hasOwn(row, key))])
+    return Object.fromEntries([...selected].map(field => [field, row[field]]))
+  }
   return Array.isArray(result) ? result.map(select) : select(result)
 }
 
@@ -129,12 +136,13 @@ async function main() {
   const dryRun = values['dry-run'] === true
   const confirm = values.confirm === true
   if ((dryRun && !definition.mutates) || (confirm && !definition.destructive)) invalidArgument()
-  const input = validateInput(command, await inputFrom(values.json), { dryRun, confirm })
+  let input = validateInput(command, await inputFrom(values.json), { dryRun, confirm })
   const destructive = definition.isDestructive?.(input) ?? definition.destructive
   if (confirm && !destructive) invalidArgument()
   const { output, fields } = outputOptions(command, values)
+  if (dryRun && (fields || output !== 'json')) invalidArgument()
+  if (definition.prepare) input = await definition.prepare(input)
   if (dryRun) {
-    if (fields || output !== 'json') invalidArgument()
     await writeJson(process.stdout, {
       operation: command, validated: true, mutates: definition.mutates,
       destructive, sideEffect: definition.sideEffect,
@@ -148,7 +156,8 @@ async function main() {
     }
     throw error
   })
-  const result = projectFields(await commands[command].run(studio, input), fields)
+  mutationStarted = definition.mutates
+  const result = projectFields(await definition.run(studio, input), fields, definition.mutates)
   if (output === 'ndjson') {
     for (const row of result) await writeJson(process.stdout, row)
   } else {
@@ -172,9 +181,10 @@ try {
 } catch (error) {
   const details = error instanceof StudioError
     ? { code: error.code, operation: error.operation, message: error.message, status: error.status,
-      promptId: error.promptId, recovery: error.recovery }
+      promptId: error.promptId, recovery: error.recovery, issues: error.issues }
     : { code: 'INTERNAL_ERROR', operation: 'cli', message: 'Studio CLI failed' }
   process.exitCode = errorExitCode(details)
+  if (mutationStarted && process.exitCode === 2) details.retrySafe = false
   try {
     await writeJson(process.stderr, details)
   } catch {

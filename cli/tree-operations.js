@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { registerTreeTools, TreeInputError, TreeOutputError } from '../mcp/tools/tree.js'
+import { registerTreeOperations, TreeInputError, TreeOutputError } from '../mcp/tools/tree.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const tree = sharedCommands(registerTreeTools, [
+const tree = sharedCommands(registerTreeOperations, [
   'projectId', 'trunkTextureAssetId', 'branchTextureAssetId', 'leafAtlasAssetId',
 ])
 const presetId = z.string().trim().min(1).regex(/^[a-z0-9_-]+$/i)

@@ -67,6 +67,7 @@ test('save uses the document file and dependency digest, while overwrite checks 
       name: form.get('name'), type: form.get('type'), metadata: JSON.parse(form.get('metadata')),
     }
     writes.push({ route: req.url, meta, doc: JSON.parse(await form.get('file').text()) })
+    if (meta.name === 'Missing result ID') return json(res, {}, 201)
     return json(res, { id: 42, filePath: 'data/assets/buildings/hall.building.json' }, 201)
   })
   assert.equal((await run('list', {}, origin)).buildings[0].assetId, 42)
@@ -90,4 +91,9 @@ test('save uses the document file and dependency digest, while overwrite checks 
   assert.equal((await run('compile', { graph: invalidGraph })).ok, false)
   await assert.rejects(run('save', { graph: invalidGraph }, origin), fails(1, 'INVALID_ARGUMENT'))
   assert.equal(writes.length, 2)
+  await assert.rejects(run('save', { graph, name: 'Missing result ID' }, origin), error => {
+    assert(fails(2, 'INVALID_RESPONSE')(error))
+    assert.equal(JSON.parse(error.stderr).retrySafe, false)
+    return true
+  })
 })

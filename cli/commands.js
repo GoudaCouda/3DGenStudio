@@ -1,4 +1,5 @@
 import { StudioError } from './studio.js'
+import { z } from 'zod'
 import { projectCommands } from './project-operations.js'
 import { assetCommands } from './asset-operations.js'
 import { boardCommands } from './board-operations.js'
@@ -10,21 +11,25 @@ import { animationCommands } from './animation-operations.js'
 import { treeCommands } from './tree-operations.js'
 import { buildingCommands } from './building-operations.js'
 import { vfxCommands } from './vfx-operations.js'
+import { parseOperationInput } from './shared-operations.js'
 
-const idSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
-const inputSchema = (properties = {}, required = []) => ({
-  type: 'object', properties, required, additionalProperties: false,
-})
-function command(inputSchema, outputFields, run, outputFormats = ['json']) {
-  return { inputSchema, outputFields, outputFormats, mutates: false, run }
+function command(schema, outputFields, run) {
+  const inputSchema = z.toJSONSchema(schema, { io: 'input' })
+  delete inputSchema.$schema
+  inputSchema.required ??= []
+  return { inputSchema, outputFields, outputFormats: ['json'], mutates: false, run,
+    validate(input) {
+      return parseOperationInput({ name: 'cli', schema }, input)
+    },
+  }
 }
 
 export const commands = {
-  status: command(inputSchema(), ['origin', 'mode', 'version'], async ({ origin, mode, version }) => ({
+  status: command(z.strictObject({}), ['origin', 'mode', 'version'], async ({ origin, mode, version }) => ({
     origin, mode, version,
   })),
   ...projectCommands,
-  'projects.summary': command(inputSchema({ id: idSchema }, ['id']), ['id', 'name', 'assets'], async (studio, { id }) =>
+  'projects.summary': command(z.strictObject({ id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }), ['id', 'name', 'assets'], async (studio, { id }) =>
     studio.projects.summary(id)),
   ...assetCommands,
   ...boardCommands,
@@ -44,23 +49,7 @@ function invalidArgument() {
 
 export function validateInput(command, value, flags = {}) {
   if (!Object.hasOwn(commands, command)) invalidArgument()
-  if (commands[command].validate) return commands[command].validate(value, flags)
-  const { properties, required } = commands[command].inputSchema
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalidArgument()
-  for (const key of required) {
-    if (!Object.hasOwn(value, key)) invalidArgument()
-  }
-  for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(properties, key)) invalidArgument()
-    const schema = properties[key]
-    const field = value[key]
-    if (schema.type === 'integer' &&
-        (!Number.isSafeInteger(field) || field < schema.minimum || field > schema.maximum)) {
-      invalidArgument()
-    }
-    if (schema.type === 'boolean' && typeof field !== 'boolean') invalidArgument()
-  }
-  return value
+  return commands[command].validate(value, flags)
 }
 
 export function describe(command) {

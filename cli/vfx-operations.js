@@ -1,17 +1,17 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
-import { registerVfxTools } from '../mcp/tools/vfx.js'
+import { registerVfxOperations } from '../mcp/tools/vfx.js'
 import { compileVfxGraph } from '../vfx/compile.js'
 import { PRESET_ASSET_FILE_PATTERN } from '../vfx/preset.js'
 import { parseBundleManifest } from '../vfx/bundle.js'
-import { absoluteFolder, localFileName, storageReference } from './asset-paths.js'
+import { localFolder, localFileName, storageReference } from './asset-paths.js'
 import { createCliApi } from './shared-operations.js'
 import { sharedCommands } from './shared-commands.js'
 import { writePreviewFile } from './preview-file.js'
 import { StudioError } from './studio.js'
 
-const vfx = sharedCommands(registerVfxTools, ['assetId'])
+const vfx = sharedCommands(registerVfxOperations, ['assetId'])
 const read = { mutates: false }
 const bundleFields = ['assetId', 'bundleFormat', 'irFormat', 'effect', 'files', 'references',
   'warnings', 'engineTarget', 'engineGaps', 'stats', 'manifest', 'folder', 'written']
@@ -31,8 +31,12 @@ function sourceInput({ graph, assetId }) {
   if (graph !== undefined) graphInput({ graph })
 }
 
-function readResult(result) {
-  if (typeof result?.error === 'string') throw invalid(result.error)
+function readResult(result, tool) {
+  if (typeof result?.error === 'string') {
+    if (tool === 'render_vfx_preview') throw new StudioError('LOCAL_TOOL_FAILED', tool)
+    if (tool === 'set_vfx_texture') throw invalid(result.error)
+    throw new StudioError('INVALID_RESPONSE', tool)
+  }
   return result
 }
 
@@ -47,13 +51,12 @@ function command(tool, options) {
   return vfx(tool, {
     ...options,
     async run(studio, input, execute) {
-      const invoke = args => execute(args, { strictVfxReads: true }).then(readResult)
+      const invoke = args => execute(args, { strictVfxReads: true }).then(result => readResult(result, tool))
       try {
         return options.run ? await options.run(studio, input, invoke) : await invoke(input)
       } catch (error) {
-        if (error instanceof StudioError) throw error
         if (error instanceof SyntaxError) throw new StudioError('INVALID_RESPONSE', tool)
-        throw invalid(error.message?.slice(0, 1000))
+        throw error
       }
     },
   })
@@ -75,11 +78,6 @@ async function savePreviews({ summary, images }) {
     })
   }
   return { ...summary, previews }
-}
-
-function localFolder(folder) {
-  absoluteFolder(folder)
-  if (!path.isAbsolute(folder) || (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder))) throw invalid()
 }
 
 async function writeBundle(origin, folder, bundle) {
@@ -159,15 +157,15 @@ export const vfxCommands = {
     schema: schema => schema.extend({
       allowIncomplete: z.boolean().default(false).describe('Allow saving a graph with compiler errors.'),
     }),
-    validate(input, flags) {
-      graphInput(input)
-      if (flags?.dryRun && !input.allowIncomplete && compileVfxGraph(input.graph).diagnostics.some(d => d.severity === 'error')) throw invalid()
+    validate: graphInput,
+    prepare(input) {
+      if (!input.allowIncomplete && compileVfxGraph(input.graph).diagnostics.some(d => d.severity === 'error')) {
+        throw invalid('The effect has compilation errors. Run vfx compile to inspect the diagnostics.')
+      }
+      return input
     },
     outputFields: ['assetId', 'name', 'filePath', 'created', 'diagnostics'],
     async run(_studio, { allowIncomplete, ...input }, execute) {
-      if (!allowIncomplete && compileVfxGraph(input.graph).diagnostics.some(d => d.severity === 'error')) {
-        throw invalid('The effect has compilation errors. Run vfx compile to inspect the diagnostics.')
-      }
       return savedAsset(await execute(input), 'vfx.save-graph')
     },
   }),

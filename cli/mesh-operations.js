@@ -1,13 +1,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
-import { registerMeshToolTools } from '../mcp/tools/meshTools.js'
-import { absoluteFolder, localFileName } from './asset-paths.js'
+import { registerMeshToolOperations } from '../mcp/tools/meshTools.js'
+import { localFolder, localFileName } from './asset-paths.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 import { writePreviewFile } from './preview-file.js'
 
-const mesh = sharedCommands(registerMeshToolTools, ['projectId', 'assetId', 'sourceAssetId'])
+const mesh = sharedCommands(registerMeshToolOperations, ['projectId', 'assetId', 'sourceAssetId'])
 const fixCommands = {
   optimize_mesh: 'mesh.optimize', repair_mesh: 'mesh.repair', auto_retopo_mesh: 'mesh.auto-retopo',
   auto_uv_mesh: 'mesh.auto-uv', move_mesh_pivot: 'mesh.move-pivot',
@@ -17,11 +17,6 @@ const exportFields = ['folder', 'written']
 
 function invalid() {
   throw new StudioError('INVALID_ARGUMENT', 'cli')
-}
-
-function localFolder(folder) {
-  absoluteFolder(folder)
-  if (!path.isAbsolute(folder) || (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(folder))) invalid()
 }
 
 async function writeMeshFiles(folder, files) {
@@ -77,24 +72,18 @@ function meshCommand(tool, sideEffect, options = {}) {
       validate?.(input)
     },
     async run(_studio, input, execute) {
-      let outcome
       let exportError
-      try {
-        outcome = await execute(input, {
-          async writeMeshFiles(folder, files) {
-            try {
-              return await writeMeshFiles(folder, files)
-            } catch (error) {
-              if (input.save !== true) throw error
-              exportError = error
-              return null
-            }
-          },
-        })
-      } catch (error) {
-        if (error instanceof StudioError) throw error
-        throw new StudioError('LOCAL_TOOL_FAILED', 'mesh.' + tool)
-      }
+      const outcome = await execute(input, {
+        async writeMeshFiles(folder, files) {
+          try {
+            return await writeMeshFiles(folder, files)
+          } catch (error) {
+            if (input.save !== true) throw error
+            exportError = error
+            return null
+          }
+        },
+      })
       if (exportError) {
         if (!outcome.savedAsset && !outcome.savedAssets?.length) throw exportError
         return { ...outcome, warnings: [exportError.message + '. Project outputs were saved.'] }

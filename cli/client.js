@@ -1,4 +1,5 @@
 const messages = {
+  INTERNAL_ERROR: 'Studio CLI failed',
   ACCESS_DENIED: 'Studio denied the request',
   NOT_FOUND: 'The requested resource was not found',
   HTTP_ERROR: 'Studio returned an unsuccessful HTTP status',
@@ -40,46 +41,80 @@ export function validateOptions(options, operation) {
   }
 }
 
-export function createReader(origin) {
-  return async function get(path, options = {}) {
-    const operation = `GET ${path.split('?')[0]}`
-    validateOptions(options, operation)
-    const { signal } = options
+// Both discovery/inventory and shared operations use the same guarded transport.
+// Buffer ordinary responses within their deadline; progress subscribers close streams.
+export function createGuardedFetch(origin, { writeTimeoutMs = 60000 } = {}) {
+  const selectedOrigin = new URL(origin).origin
+  return async (input, init = {}) => {
+    const binaryPrefix = ['/assets/', '/resources/animations/', '/resources/vfx/assets/'].find(prefix =>
+      typeof input === 'string' && input.startsWith(selectedOrigin + prefix))
+    const eventStream = new Headers(init.headers).get('accept') === 'text/event-stream'
+    const url = new URL(input)
+    const method = init.method ?? 'GET'
+    if (url.origin !== selectedOrigin || url.username || url.password ||
+        (binaryPrefix && !url.pathname.startsWith(binaryPrefix))) {
+      throw new StudioError('INVALID_ARGUMENT', method)
+    }
+    const operation = method + ' ' + url.pathname
+    const { signal } = init
     checkAborted(signal, operation)
     const controller = new AbortController()
-    const requestSignal = controller.signal
     const cancel = () => controller.abort()
     signal?.addEventListener('abort', cancel, { once: true })
     let timedOut = false
-    const timeout = setTimeout(() => {
+    let streaming = false
+    const expire = () => {
       timedOut = true
       controller.abort()
-    }, 5000)
+    }
+    let timeout = setTimeout(expire, method === 'GET' || method === 'HEAD' ? 5000 : writeTimeoutMs)
     try {
-      const response = await fetch(`${origin}${path}`, { signal: requestSignal, redirect: 'manual' })
+      const response = await globalThis.fetch(url, { ...init, signal: controller.signal, redirect: 'manual' })
       if (!response.ok) {
-        // Cancel rather than reading potentially sensitive error records.
         void response.body?.cancel().catch(() => {})
         const { status } = response
         const code = status === 401 || status === 403 ? 'ACCESS_DENIED'
           : status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR'
         throw new StudioError(code, operation, status)
       }
-      try {
-        return await response.json()
-      } catch (error) {
-        if (requestSignal.aborted) throw error
-        if (error instanceof SyntaxError) throw new StudioError('INVALID_RESPONSE', operation)
-        throw error
+      if (eventStream) {
+        if (!response.body || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+          void response.body?.cancel().catch(() => {})
+          throw new StudioError('INVALID_RESPONSE', operation)
+        }
+        streaming = true
+        return response
       }
+      if (binaryPrefix) {
+        if (response.status === 204) throw new StudioError('INVALID_RESPONSE', operation)
+        clearTimeout(timeout)
+        timeout = setTimeout(expire, 60000)
+        const bytes = await response.arrayBuffer()
+        return { status: response.status, ok: true, arrayBuffer: async () => bytes }
+      }
+      if (response.status === 204) return response
+      const data = await response.json()
+      return { status: response.status, ok: true, json: async () => data }
     } catch (error) {
       if (error instanceof StudioError) throw error
       checkAborted(signal, operation)
       if (timedOut) throw new StudioError('TIMEOUT', operation)
+      if (error instanceof SyntaxError) throw new StudioError('INVALID_RESPONSE', operation)
       throw new StudioError('UNREACHABLE', operation)
     } finally {
       clearTimeout(timeout)
-      signal?.removeEventListener('abort', cancel)
+      if (!streaming) signal?.removeEventListener('abort', cancel)
     }
+  }
+}
+
+export function createReader(origin) {
+  const fetch = createGuardedFetch(origin)
+  return async function get(path, options = {}) {
+    const operation = 'GET ' + path.split('?')[0]
+    validateOptions(options, operation)
+    const response = await fetch(new URL(path, origin), { signal: options.signal })
+    if (response.status === 204) throw new StudioError('INVALID_RESPONSE', operation)
+    return response.json()
   }
 }

@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { createApiClient, getToolOperation, toolHandler } from '../../mcp/client.js'
-import { registerProjectTools } from '../../mcp/tools/projects.js'
+import { createApiClient, defineOperation, mcpRegistrar } from '../../mcp/client.js'
+import { registerProjectOperations } from '../../mcp/tools/projects.js'
 import { collectOperations, createCliApi, operationSchema, parseOperationInput } from '../shared-operations.js'
 import { fixture, json } from './fixture.mjs'
+import { commands } from '../commands.js'
+import { readdir } from 'node:fs/promises'
+
+test('each MCP operation has exactly one CLI counterpart', async () => {
+  const registered = []
+  const server = { registerTool(name) { registered.push(name) } }
+  const directory = new URL('../../mcp/tools/', import.meta.url)
+  for (const file of await readdir(directory)) {
+    if (!file.endsWith('.js')) continue
+    const module = await import(new URL(file, directory))
+    for (const [name, register] of Object.entries(module)) {
+      if (/^register\w+Tools$/.test(name)) register(server, { notifyMutation() {} })
+    }
+  }
+  const mapped = Object.values(commands).map(command => command.operationName).filter(Boolean)
+  assert.deepEqual(mapped.sort(), registered.sort())
+})
 
 test('a local tool stream deadline covers the response body', async t => {
   const { origin } = await fixture(t, (req, res) => {
@@ -21,21 +38,22 @@ test('a local tool stream deadline covers the response body', async t => {
   assert.equal(progress, 1)
 })
 
-test('toolHandler retains its MCP envelopes and exposes the raw implementation', async () => {
+test('MCP registrar wraps the same explicit operation that the CLI executes', async () => {
   const raw = async (args, extra) => {
     if (args.fail) throw new Error('fixture failure')
     return { args, extra }
   }
-  const handler = toolHandler(raw)
-  assert.equal(getToolOperation(handler), raw)
-  assert.equal(getToolOperation(() => {}), undefined)
+  const definition = defineOperation(raw)
+  let handler
+  mcpRegistrar({ registerTool(_name, _metadata, fn) { handler = fn } })('fixture', {}, definition)
+  assert.equal(definition.run, raw)
   assert.deepEqual(await handler(undefined, 'context'), {
     content: [{ type: 'text', text: JSON.stringify({ args: {}, extra: 'context' }, null, 2) }],
   })
   assert.deepEqual(await handler({ fail: true }), {
     isError: true, content: [{ type: 'text', text: 'fixture failure' }],
   })
-  await assert.rejects(getToolOperation(handler)({ fail: true }), /fixture failure/)
+  await assert.rejects(definition.run({ fail: true }), /fixture failure/)
 })
 
 test('collector uses registration metadata, raw operation and strict input schema', async () => {
@@ -47,9 +65,9 @@ test('collector uses registration metadata, raw operation and strict input schem
       active: z.boolean().default(true),
     },
   }
-  const operations = collectOperations(server => {
-    server.registerTool('fixture', metadata, toolHandler(raw))
-    server.registerTool('empty', {}, toolHandler(raw))
+  const operations = collectOperations(register => {
+    register('fixture', metadata, defineOperation(raw))
+    register('empty', {}, defineOperation(raw))
   }, {})
   const op = operations.fixture
   assert.equal(op.title, metadata.title)
@@ -60,7 +78,11 @@ test('collector uses registration metadata, raw operation and strict input schem
   const args = { nested: { flags: ['a'] }, active: false }
   assert.deepEqual(await op.operation(parseOperationInput(op, args)), args)
   assert.throws(() => parseOperationInput(op, { extra: true }), { code: 'INVALID_ARGUMENT' })
-  assert.throws(() => parseOperationInput(op, { nested: { flags: ['c'] } }), { code: 'INVALID_ARGUMENT' })
+  assert.throws(() => parseOperationInput(op, { nested: { flags: ['c'] } }), error => {
+    assert.equal(error.code, 'INVALID_ARGUMENT')
+    assert.deepEqual(error.issues[0].path, ['nested', 'flags', 0])
+    return true
+  })
   assert.throws(() => parseOperationInput(op, null), { code: 'INVALID_ARGUMENT' })
   assert.deepEqual(parseOperationInput(operations.empty, {}), {})
   const schema = operationSchema(op)
@@ -71,13 +93,13 @@ test('collector uses registration metadata, raw operation and strict input schem
 })
 
 test('collector refuses duplicates and unsupported handlers', () => {
-  const handler = toolHandler(async () => null)
-  assert.throws(() => collectOperations(server => {
-    server.registerTool('same', {}, handler)
-    server.registerTool('same', {}, handler)
+  const handler = defineOperation(async () => null)
+  assert.throws(() => collectOperations(register => {
+    register('same', {}, handler)
+    register('same', {}, handler)
   }, {}))
-  assert.throws(() => collectOperations(server => {
-    server.registerTool('custom', {}, async () => ({}))
+  assert.throws(() => collectOperations(register => {
+    register('custom', {}, async () => ({}))
   }, {}))
 })
 
@@ -98,7 +120,7 @@ test('API client defaults to fetch and supports an injected fetch', async t => {
 test('shared project operations call the selected fixture and forward notification', async t => {
   const { origin, requests } = await fixture(t, (_, res) => json(res, { id: 12 }))
   const notifications = []
-  const operations = collectOperations(registerProjectTools, createCliApi(origin), {
+  const operations = collectOperations(registerProjectOperations, createCliApi(origin), {
     notifyMutation: id => notifications.push(id),
   })
   const operation = operations.create_project

@@ -1,11 +1,11 @@
 import { z } from 'zod'
-import { registerBuildingTools } from '../mcp/tools/building.js'
+import { registerBuildingOperations } from '../mcp/tools/building.js'
 import { compileBuilding } from '../building/compile.js'
 import { CATALOG } from '../building/catalog.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 
-const building = sharedCommands(registerBuildingTools, ['assetId'])
+const building = sharedCommands(registerBuildingOperations, ['assetId'])
 const graphFields = ['ok', 'graph', 'summary']
 const local = { mutates: false, offline: true }
 
@@ -49,9 +49,8 @@ function command(tool, options) {
       try {
         return options.run ? await options.run(studio, input, execute) : await execute(input)
       } catch (error) {
-        if (error instanceof StudioError) throw error
         if (error instanceof SyntaxError) throw new StudioError('INVALID_RESPONSE', tool)
-        throw invalid(error.message?.slice(0, 1000))
+        throw error
       }
     },
   })
@@ -99,15 +98,14 @@ export const buildingCommands = {
     schema: schema => schema.extend({
       allowIncomplete: z.boolean().default(false).describe('Allow saving an unfinished graph that fails compilation.'),
     }),
-    validate(input, flags) {
-      graphInput(input)
-      if (flags?.dryRun && !input.allowIncomplete && !compileBuilding(input.graph).ok) throw invalid()
-    },
-    async run(_studio, { allowIncomplete, ...input }, execute) {
-      const compiled = compileBuilding(input.graph)
-      if (!allowIncomplete && !compiled.ok) {
+    validate: graphInput,
+    prepare(input) {
+      if (!input.allowIncomplete && !compileBuilding(input.graph).ok) {
         throw invalid('The building graph has compilation errors. Run building compile to inspect the diagnostics.')
       }
+      return input
+    },
+    async run(_studio, { allowIncomplete, ...input }, execute) {
       return execute(input)
     },
   }),

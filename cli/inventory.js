@@ -3,7 +3,7 @@ import { StudioError } from './client.js'
 const isId = value => Number.isSafeInteger(value) && value > 0
 const isProject = project => isId(project?.id) && typeof project.name === 'string'
 const isAsset = asset => isId(asset?.id) && typeof asset.type === 'string'
-const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
+export const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
 
 function validateList(value, isRecord, operation) {
   if (!Array.isArray(value) || !value.every(isRecord)) {

@@ -1,13 +1,13 @@
 import { absoluteFolder, localFileName, localSource, storageReference } from './asset-paths.js'
 import { z } from 'zod'
-import { registerAssetTools, validateTagMode } from '../mcp/tools/assets.js'
+import { registerAssetOperations, validateTagMode } from '../mcp/tools/assets.js'
 import { sharedCommands } from './shared-commands.js'
 import { StudioError } from './studio.js'
 import { writePreviewFile } from './preview-file.js'
+import { libraryCollections } from './inventory.js'
 
-const sharedAssetCommand = sharedCommands(registerAssetTools, ['projectId', 'assetId'])
+const sharedAssetCommand = sharedCommands(registerAssetOperations, ['projectId', 'assetId'])
 const detail = z.enum(['compact', 'full']).default('compact')
-const libraryCollections = ['images', 'meshes', 'brushes', 'trees', 'vfx', 'buildings']
 
 function libraryItem(item) {
   if (typeof item?.id !== 'string' || !Number.isSafeInteger(item.assetId) || item.assetId < 1) {

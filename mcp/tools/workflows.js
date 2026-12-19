@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { toolHandler, createProgressReporter } from '../client.js';
+import { defineOperation, mcpRegistrar, createProgressReporter } from '../client.js';
 import { executeComfyRun } from '../comfyRun.js';
 import { attachResultsToNode, resolveNodeTarget, resolveNodeInputAssets } from '../nodeResults.js';
 import { applyAssetTags, tagsInput } from '../assetTags.js';
@@ -323,8 +323,12 @@ export async function resolveWorkflowJson({ workflowJson, filePath }) {
   throw new Error('Provide either workflowJson (the ComfyUI API-format graph) or filePath (a local .json/.3dgw file).');
 }
 
-export function registerWorkflowTools(server, { api, notifyMutation }) {
-  server.registerTool('list_workflows', {
+export function registerWorkflowTools(server, context) {
+  registerWorkflowOperations(mcpRegistrar(server), context);
+}
+
+export function registerWorkflowOperations(registerOperation, { api, notifyMutation }) {
+  registerOperation('list_workflows', {
     title: 'List ComfyUI workflows',
     description: 'List the ComfyUI workflows saved in the library. Returns a compact summary by default (id, name, parameter/output counts) — a full library is far too large to return in detail, so narrow it down first. Pass `name` (or `workflowId`) to get one workflow\'s parameters, which is what run_workflow needs: each parameter has id/name/valueType/defaultValue, plus enums when it only accepts a fixed list of values. Use detail:"inputs" only when reconfiguring a workflow with update_workflow — it adds every candidate node input in the graph and is very large.',
     inputSchema: {
@@ -334,7 +338,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
         .describe('summary = id/name/counts (default when listing everything); full = + the parameters and outputs needed to run it (default when name/workflowId is given); inputs = + every candidate node input, for update_workflow only.')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(async ({ name, workflowId, detail } = {}) => {
+  }, defineOperation(async ({ name, workflowId, detail } = {}) => {
     const workflows = (await api.apiJson('GET', '/library/comfy-workflows'))?.filter?.(Boolean) ?? [];
 
     const needle = name?.trim().toLowerCase();
@@ -360,7 +364,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('inspect_workflow', {
+  registerOperation('inspect_workflow', {
     title: 'Inspect ComfyUI workflow JSON',
     description: 'Parse a ComfyUI workflow graph (API format) without saving it. Returns candidate inputs (every literal node input, id "{nodeId}.{inputKey}") and terminal output nodes — use these to choose parameters/outputs for import_workflow. Accepts inline JSON or a local file path (.json or .3dgw share bundle).',
     inputSchema: {
@@ -368,7 +372,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
       filePath: z.string().optional().describe('Absolute path to a local workflow .json or .3dgw file')
     },
     annotations: { readOnlyHint: true }
-  }, toolHandler(async (args) => {
+  }, defineOperation(async (args) => {
     const resolved = await resolveWorkflowJson(args);
     const graph = resolved?.type === '3dgenstudio-workflow' ? resolved.workflowJson : resolved;
     const parsed = await api.apiJson('POST', '/library/comfy-workflows/inspect', { body: { workflowJson: graph } });
@@ -378,7 +382,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
     return parsed;
   }));
 
-  server.registerTool('import_workflow', {
+  registerOperation('import_workflow', {
     title: 'Import ComfyUI workflow',
     description: 'Save a ComfyUI workflow into the library. parameters selects which inspected inputs become runtime parameters ({id, name?, valueType?: image|mesh|video|string|number|boolean, enums?: allowed values for a string/number parameter}); outputs selects which terminal nodes\' results are saved ({nodeId, name?}). At least one output is required. When importing a .3dgw share bundle via filePath, the bundled parameter/output configuration is used automatically unless overridden.',
     inputSchema: {
@@ -398,7 +402,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
         valueType: z.string().optional()
       })).optional().describe('Output nodes to save results from (nodeIds from inspect_workflow)')
     }
-  }, toolHandler(async ({ name, parameters, outputs, ...source }) => {
+  }, defineOperation(async ({ name, parameters, outputs, ...source }) => {
     const resolved = await resolveWorkflowJson(source);
     const isBundle = resolved?.type === '3dgenstudio-workflow';
     const graph = isBundle ? resolved.workflowJson : resolved;
@@ -411,7 +415,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
     return summarizeWorkflow(workflow);
   }));
 
-  server.registerTool('update_workflow', {
+  registerOperation('update_workflow', {
     title: 'Update ComfyUI workflow',
     description: 'Update a saved workflow: rename it, change its parameter/output selection (including parameter default values), or replace the graph JSON.',
     inputSchema: {
@@ -421,14 +425,14 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
       outputs: z.array(z.record(z.string(), z.any())).optional(),
       workflowJson: z.any().optional()
     }
-  }, toolHandler(async ({ workflowId, ...updates }) => {
+  }, defineOperation(async ({ workflowId, ...updates }) => {
     const body = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
     const workflow = await api.apiJson('PUT', `/library/comfy-workflows/${workflowId}`, { body });
     notifyMutation(null);
     return summarizeWorkflow(workflow);
   }));
 
-  server.registerTool('run_workflow', {
+  registerOperation('run_workflow', {
     title: 'Run ComfyUI workflow',
     description: 'Execute a saved ComfyUI workflow and wait for the generated assets (streams MCP progress notifications). inputs maps parameter id -> value; for image/mesh parameters pass a project asset id (number) as the value, or use fileInputs to upload a local file. IMPORTANT for graph projects: pass nodeId (a graph node from get_graph/create_node) so the results are displayed on that node — the first result becomes the node\'s asset, additional results become new nodes stacked below it. nodeId is the ONLY way to fill a graph node; cardId is for kanban cards. (If you pass a graph node id as cardId it is auto-attached to that node, not turned into a card.) Wiring: the target node\'s connected input assets automatically fill the workflow\'s image/mesh parameters (matched by type), so you normally do NOT set inputs for file parameters — just connect_nodes to wire the source image/mesh, then run with nodeId. Only pass inputs for file parameters to override a wired input or when the node has no connection. Requires ComfyUI to be running (configured in Settings). On timeout returns {status:"running", promptId} — poll with get_run_status.',
     inputSchema: {
@@ -445,7 +449,7 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
       persistGeneratedAssets: z.boolean().optional(),
       timeoutSeconds: z.number().int().min(5).max(3600).default(600)
     }
-  }, toolHandler(async (args, extra) => {
+  }, defineOperation(async (args, extra) => {
     const {
       workflowId, projectId, inputs = {}, fileInputs, nodeId, cardId, name,
       parentAssetId, tags, persistProcessingCard, persistGeneratedAssets, timeoutSeconds = 600
@@ -574,14 +578,14 @@ export function registerWorkflowTools(server, { api, notifyMutation }) {
     };
   }));
 
-  server.registerTool('get_run_status', {
+  registerOperation('get_run_status', {
     title: 'Get workflow run status',
     description: 'Check on a ComfyUI workflow run by promptId (returned by run_workflow). Returns the latest progress snapshot: status (processing/completed/error), progressPercent, detail, and the generated assets once done. Pass tags to label those assets when the run has finished — use it to apply the tags a run_workflow call could not, because it timed out before anything was saved.',
     inputSchema: {
       promptId: z.string().min(1),
       tags: tagsInput
     }
-  }, toolHandler(async ({ promptId, tags }, extra) => {
+  }, defineOperation(async ({ promptId, tags }, extra) => {
     // The single-job stream replays the latest snapshot immediately on
     // connect; grab it and close. No snapshot within 3s means the server no
     // longer tracks this prompt (finished >60s ago, or never existed).

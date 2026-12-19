@@ -2,7 +2,7 @@ import { z } from 'zod';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { findProjectAsset, createProgressReporter, toolHandler } from '../client.js';
+import { findProjectAsset, createProgressReporter, defineOperation, mcpRegistrar, OperationError } from '../client.js';
 import {
   openRig, renderRigViews, previewSpec, previewStoredClip, previewPose, bakeSpec, deleteClip,
   summarizeDescription, inspectRig, listClipsInJson, listClips, VIEWS,
@@ -151,7 +151,7 @@ async function loadRigged(api, projectId, assetId) {
   const asset = await findProjectAsset(api, projectId, assetId);
   const file = asset.filename || asset.filePath;
   if (!/\.glb$/i.test(String(file))) {
-    throw new Error(`Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; the animation tools read GLB meshes. Convert it first (the Mesh Editor saves GLB).`);
+    throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; the animation tools read GLB meshes. Convert it first (the Mesh Editor saves GLB).`);
   }
   const buffer = Buffer.from(await api.fetchAssetBuffer(file));
   const metadata = await readMetadata(api, assetId);
@@ -228,7 +228,7 @@ async function saveVersion(api, asset, buffer, { saveMode = 'version', name, bon
 const libraryCache = new Map();
 async function loadLibrarySpecies(api, species) {
   const files = Object.hasOwn(MOTION_LIBRARY, species) ? MOTION_LIBRARY[species] : null;
-  if (!files) throw new Error(`Unknown motion-library species "${species}". Available: ${Object.keys(MOTION_LIBRARY).join(', ')}.`);
+  if (!files) throw new OperationError('INVALID_ARGUMENT', `Unknown motion-library species "${species}". Available: ${Object.keys(MOTION_LIBRARY).join(', ')}.`);
   const out = [];
   for (const file of files) {
     const key = `${api.base}|${file}`;
@@ -256,7 +256,7 @@ async function resolveSpecBase(api, projectId, loaded, rawSpec) {
     const other = await loadRigged(api, projectId, Number(b.assetId));
     source = { rig: other.rig, description: other.description };
   } else {
-    throw new Error('base needs "library" (a species) or "assetId", plus "clip".');
+    throw new OperationError('INVALID_ARGUMENT', 'base needs "library" (a species) or "assetId", plus "clip".');
   }
   const built = buildBase({ rig: loaded.rig, description: loaded.description }, source, b, { loop: Boolean(rawSpec.loop) });
   const spec = { ...rawSpec, duration: rawSpec.duration ?? built.duration };
@@ -272,7 +272,7 @@ function textResult(result) {
 }
 
 function guarded(fn) {
-  return toolHandler(fn, ({ png, result }) => ({
+  return defineOperation(fn, ({ png, result }) => ({
     content: [
       ...(png ? [{ type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }] : []),
       { type: 'text', text: JSON.stringify(result, null, 2) }
@@ -304,7 +304,7 @@ const shapeSkeletonCache = new Map();
 async function loadShape(api, projectId, assetId, { replace = true, resolution, exclude = [], reading = {} } = {}) {
   const asset = await findProjectAsset(api, projectId, assetId);
   const file = asset.filename || asset.filePath;
-  if (!/\.glb$/i.test(String(file))) throw new Error(`Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; shape rigging reads GLB meshes.`);
+  if (!/\.glb$/i.test(String(file))) throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} is ${path.extname(String(file)) || 'not a file'}; shape rigging reads GLB meshes.`);
   let buffer = Buffer.from(await api.fetchAssetBuffer(file));
   let rigged = null;
   try {
@@ -315,7 +315,7 @@ async function loadShape(api, projectId, assetId, { replace = true, resolution, 
   }
   if (rigged) {
     if (!replace) {
-      throw new Error(`Asset ${assetId} is already rigged (${rigged.bones} bones${rigged.clips.length ? `, clips: ${rigged.clips.join(', ')}` : ''}). `
+      throw new OperationError('INVALID_ARGUMENT', `Asset ${assetId} is already rigged (${rigged.bones} bones${rigged.clips.length ? `, clips: ${rigged.clips.join(', ')}` : ''}). `
         + 'Pass replace:true to throw that skeleton away and rig it again from its shape (its clips are dropped), or fix it in place with the rig edit tools.');
     }
     buffer = stripSkin(buffer);
@@ -364,8 +364,12 @@ function compactBranches(table, size) {
 
 // Previews and new versions reach an in-app agent run's stream through
 // mcp/agentMirror.js, which wraps every tool group alike.
-export function registerAnimationTools(server, { api, notifyMutation }) {
-  server.registerTool('describe_rig', {
+export function registerAnimationTools(server, context) {
+  registerAnimationOperations(mcpRegistrar(server), context);
+}
+
+export function registerAnimationOperations(registerOperation, { api, notifyMutation }) {
+  registerOperation('describe_rig', {
     title: 'Describe a rig as a body',
     description: 'Read a rigged mesh as a BODY you can animate: its body plan (quadruped, 8-legged, winged...), facing (forward/up/left axes), size, and CHAINS - '
       + 'labelled bone groups like spine, neck, head, tail, leg_front_L, wing_R, with mirror partners and which ones touch the ground. '
@@ -396,7 +400,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return imageResult(rendered.png, payload);
   }));
 
-  server.registerTool('inspect_rig', {
+  registerOperation('inspect_rig', {
     title: 'Check a rig before animating',
     description: 'Quality-check a rigged mesh BEFORE animating it: floor/pivot placement, facing, unit scale, unweighted vertices, weights leaking across the body '
       + '(a leg pulling the other leg), left/right limbs that do not mirror at rest, bone names that contradict where the bone sits, helper bones, and a '
@@ -413,7 +417,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return textResult({ assetId: asset.id, assetName: asset.name, bodyPlan: description.bodyPlan, ...report });
   }));
 
-  server.registerTool('annotate_rig', {
+  registerOperation('annotate_rig', {
     title: 'Correct the rig analysis',
     description: 'Correct what describe_rig worked out, without re-rigging: the facing, chain labels, which chain a bone belongs to, which chains touch the ground. '
       + 'Stored on the asset (metadata.rigProfile) and carried onto later versions; every animation tool reads it. Fields you omit keep their stored value '
@@ -447,7 +451,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('rig_rigid_parts', {
+  registerOperation('rig_rigid_parts', {
     title: 'Rig a robot / mechanical mesh by its parts',
     description: 'Build a skeleton for an UNRIGGED mesh made of rigid parts (robots, mechs, turrets, vehicles, armour) - no GPU, no learned weights: every '
       + 'vertex belongs to one part, joints sit where parts touch, the biggest part is the root, each part hangs from the neighbour it touches most. '
@@ -473,7 +477,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     const reportProgress = createProgressReporter(extra);
     const asset = await findProjectAsset(api, projectId, assetId);
     const file = asset.filename || asset.filePath;
-    if (!/\.glb$/i.test(String(file))) throw new Error('rig_rigid_parts reads GLB meshes.');
+    if (!/\.glb$/i.test(String(file))) throw new OperationError('INVALID_ARGUMENT', 'rig_rigid_parts reads GLB meshes.');
     const buffer = Buffer.from(await api.fetchAssetBuffer(file));
     const mesh = readStaticMesh(buffer);
     let labels;
@@ -486,7 +490,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       const done = await api.apiFormSse('/meshes/segment', form, () => {});
       const decode = (b64) => { const b = Buffer.from(String(b64 || ''), 'base64'); return new Int32Array(b.buffer, b.byteOffset, b.byteLength >> 2); };
       const seg = { history: decode(done.history_b64), mapping: decode(done.mapping_b64), proxyFaceCount: done.proxyFaceCount, faceCount: done.faceCount };
-      if (seg.faceCount !== mesh.triCount) throw new Error(`The segmenter saw ${seg.faceCount} faces, the mesh has ${mesh.triCount}; cannot map its parts back.`);
+      if (seg.faceCount !== mesh.triCount) throw new OperationError('INVALID_RESPONSE', `The segmenter saw ${seg.faceCount} faces, the mesh has ${mesh.triCount}; cannot map its parts back.`);
       // `parts` means SIGNIFICANT parts. The merge hierarchy often splits off
       // slivers first (a gun at 6 segments: one piece held 99% of the faces),
       // so raise the level until that many pieces survive the speck filter.
@@ -505,7 +509,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       segmentNote = { partsRequested: want, segmentLevel: k, significantParts: significant(labels), suggestedParts: done.suggestedParts ?? null };
     } else if (method === 'parts') {
       const info = computeParts(readMeshSoup(buffer), partsReadingOf({ partsBy, partsMinPart }));
-      if (info.partOfTri.length !== mesh.triCount) throw new Error('The part reading and the mesh disagree on the triangle count.');
+      if (info.partOfTri.length !== mesh.triCount) throw new OperationError('INVALID_RESPONSE', 'The part reading and the mesh disagree on the triangle count.');
       const groupOf = new Map();
       for (const group of join || []) {
         checkPartIds(info, group);
@@ -525,7 +529,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
       for (const l of labels) if (!seen.has(l)) { seen.add(l); fromPlan.push(l); }
       toPlan = new Map(fromPlan.map((l, i) => [l, i]));
       const mapId = (k) => {
-        if (!toPlan.has(Number(k))) throw new Error(`Part ${k} is not a rigid piece here (joined into another, or no such part).`);
+        if (!toPlan.has(Number(k))) throw new OperationError('INVALID_ARGUMENT', `Part ${k} is not a rigid piece here (joined into another, or no such part).`);
         return toPlan.get(Number(k));
       };
       if (reparent) reparent = Object.fromEntries(Object.entries(reparent).map(([c, p]) => [mapId(c), mapId(p)]));
@@ -534,7 +538,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     await reportProgress(50, 100, 'Building the part tree');
     const plan = planRigidRig(mesh, labels, { minPart, reparent: reparent || {} });
     if (plan.parts.length < 2) {
-      throw new Error(method === 'islands'
+      throw new OperationError('INVALID_ARGUMENT', method === 'islands'
         ? 'The mesh is one piece, so there are no parts to hinge. Use method "segment" (Smart Segmentation) to split it, or auto_rig_mesh for an organic shape.'
         : 'Segmentation produced a single part - ask for more parts.');
     }
@@ -561,7 +565,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('analyze_shape', {
+  registerOperation('analyze_shape', {
     title: 'See a mesh as tubes before rigging it',
     description: 'Read ANY mesh (rigged or not) as its curve skeleton: every leg, arm, tail, horn, tentacle and claw is a tube, numbered in the image '
       + '(only TIP branches carry numbers, placed near their tips; internal connecting branches are drawn unnumbered; grey = cloth/debris left out or small details). '
@@ -594,7 +598,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('build_rig', {
+  registerOperation('build_rig', {
     title: 'Rig any mesh from its shape',
     description: 'Build a skeleton and skin weights for ANY mesh - human, animal, monster, insect, crab, octopus - from its curve skeleton, in ONE call: '
       + 'the tubes are labelled (automatically, or with your branches {number: label} from analyze_shape / a previous build_rig), joints are placed by rule '
@@ -622,7 +626,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     await reportProgress(5, 100, 'Measuring the shape skeleton');
     const reading = partsReadingOf({ partsBy, partsMinPart });
     const exclude = Object.keys(parts || {}).map(Number);
-    if (exclude.some(n => !Number.isInteger(n))) throw new Error('parts keys are part numbers from describe_mesh, e.g. {"3": "arm_R"}.');
+    if (exclude.some(n => !Number.isInteger(n))) throw new OperationError('INVALID_ARGUMENT', 'parts keys are part numbers from describe_mesh, e.g. {"3": "arm_R"}.');
     const { asset, buffer, payload, rigged } = await loadShape(api, projectId, assetId, { replace, resolution, exclude, reading });
     await reportProgress(40, 100, 'Placing joints and binding weights');
     const built = await runShapeRigTask('build', { buffer, payload, options: { forward, branches, only, body, template, naming }, ...(parts ? { parts, reading } : {}) });
@@ -660,7 +664,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('rename_bones', {
+  registerOperation('rename_bones', {
     title: 'Rename the bones of a rig',
     description: 'Rename bones so names match what they are. scheme "semantic" names every bone after its chain (tail_1, leg_front_L_2, head_1) - readable and '
       + 'stable; "mixamo" gives a humanoid biped the Mixamo names (Hips, LeftUpLeg, RightHandIndex1...) so name-based retargeting and engine humanoid setup work; '
@@ -683,7 +687,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return textResult({ sourceAssetId: loaded.asset.id, assetId: savedId, renamed: result.renamed.length, sample: result.renamed.slice(0, 12).map(([a, b]) => `${a} -> ${b}`) });
   }));
 
-  server.registerTool('add_bone', {
+  registerOperation('add_bone', {
     title: 'Add a bone to a rig',
     description: 'Add a child bone - a tail tip, a jaw, an antenna, a finger the rig is missing. Place it with `position` (offset from the PARENT joint in body axes, '
       + 'model units) or `extend` (continue the parent bone direction by this fraction of its length). With takeWeights (default) the parent hands the new bone '
@@ -702,7 +706,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     const loaded = await loadRigged(api, projectId, assetId);
     const { rig, description } = loaded;
     const pj = rig.jointByName.get(parent);
-    if (pj === undefined) throw new Error(`No bone named "${parent}". describe_rig with bones:true lists them.`);
+    if (pj === undefined) throw new OperationError('INVALID_ARGUMENT', `No bone named "${parent}". describe_rig with bones:true lists them.`);
     const v = description.frame.vectors;
     const restPos = j => new THREE.Vector3().setFromMatrixPosition(rig.inverseBind[j].clone().invert());
     const origin = restPos(pj);
@@ -714,11 +718,11 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
         .addScaledVector(new THREE.Vector3().fromArray(v.left), Number(position.left) || 0);
     } else {
       const gp = rig.joints[pj].parent;
-      if (gp < 0) throw new Error('The parent is a root bone with no direction to extend - give a position instead.');
+      if (gp < 0) throw new OperationError('INVALID_ARGUMENT', 'The parent is a root bone with no direction to extend - give a position instead.');
       const dir = origin.clone().sub(restPos(gp));
       target = origin.clone().addScaledVector(dir, extend === undefined ? 0.6 : Number(extend));
     }
-    if (target.distanceTo(origin) < 1e-6) throw new Error('The new bone would sit on its parent joint - give a position or extend > 0.');
+    if (target.distanceTo(origin) < 1e-6) throw new OperationError('INVALID_ARGUMENT', 'The new bone would sit on its parent joint - give a position or extend > 0.');
     const result = addBone(loaded.buffer, { parent, name: boneName, position: target, takeWeights });
     const savedId = await saveRigEdit(api, notifyMutation, projectId, loaded, result.buffer, { saveMode, name: versionName ?? boneName });
     return textResult({
@@ -727,7 +731,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('split_bone', {
+  registerOperation('split_bone', {
     title: 'Split a bone into several',
     description: 'Split one bone into `parts` bones along the line to its child, spreading its weights along them - a one-bone tail or neck becomes a bendable chain. '
       + 'The child keeps its world position (it is re-parented under the last new bone). Saves a new version.',
@@ -745,7 +749,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return textResult({ sourceAssetId: loaded.asset.id, assetId: savedId, added: result.added, child: result.child, verticesReweighted: result.moved });
   }));
 
-  server.registerTool('rebind_weights', {
+  registerOperation('rebind_weights', {
     title: 'Fix or rebuild skin weights',
     description: 'Repair the skin weights while keeping the skeleton. mode "smooth" blurs the existing weights over the surface (fixes the pinching/stretching that '
       + 'the inspect_rig deformation test reports; pass bones to limit it). mode "rebuild" recomputes every weight from the bones: each vertex goes to the nearest bones '
@@ -772,7 +776,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     await reportProgress(20, 100, { rebuild: 'Rebuilding weights', parts: 'Binding parts' }[mode] || 'Smoothing weights');
     let result;
     if (mode === 'parts') {
-      if (!parts || !Object.keys(parts).length) throw new Error('mode "parts" needs parts {"<partId>": "<bone, chain or auto>"} - the numbers from describe_mesh.');
+      if (!parts || !Object.keys(parts).length) throw new OperationError('INVALID_ARGUMENT', 'mode "parts" needs parts {"<partId>": "<bone, chain or auto>"} - the numbers from describe_mesh.');
       const bound = await runShapeRigTask('bindParts', { buffer: loaded.buffer, reading: partsReadingOf({ partsBy, partsMinPart }), assign: parts, profile: loaded.profile });
       result = { buffer: bound.buffer, skipped: bound.skipped, bound: bound.bound };
     } else if (mode === 'smooth') {
@@ -796,7 +800,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('preview_animation', {
+  registerOperation('preview_animation', {
     title: 'Preview a pose or an animation',
     description: 'SEE motion before saving it. Give ONE of: `spec` (an animation spec - compiled and rendered as a filmstrip, with motion checks: '
       + 'floor penetration, foot sliding on contact chains, frame-to-frame pops, loop seam), `pose` (one static pose, rendered from several views - '
@@ -816,7 +820,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     annotations: { readOnlyHint: true }
   }, guarded(async ({ projectId, assetId, spec, pose, clip, frames = 8, views, size = 256, skeleton = false }, extra) => {
     const given = [spec, pose, clip].filter(v => v !== undefined && v !== null).length;
-    if (given !== 1) throw new Error('Give exactly one of spec, pose or clip.');
+    if (given !== 1) throw new OperationError('INVALID_ARGUMENT', 'Give exactly one of spec, pose or clip.');
     const reportProgress = createProgressReporter(extra);
     const { asset, rig, description } = await loadRigged(api, projectId, assetId);
     await reportProgress(30, 100, 'Rendering');
@@ -842,7 +846,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('save_animation', {
+  registerOperation('save_animation', {
     title: 'Bake an animation into the mesh',
     description: 'Compile a spec and save it INTO the mesh as an animation clip (glTF animation, plays in the Mesh Editor, Blender, Unity, Unreal). '
       + 'A clip with the same name is replaced; other clips are kept. The spec is stored with the clip, so list_animations can return it for later edits. '
@@ -875,7 +879,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     });
   }));
 
-  server.registerTool('list_animations', {
+  registerOperation('list_animations', {
     title: 'List the animations in a mesh',
     description: 'List the clips stored in a mesh (name, duration, whether it was made from a spec). Pass `name` to get that clip\'s full SPEC back - '
       + 'edit it and save_animation again to change the motion. Clips without a spec (imported or retargeted) can be previewed but not edited as a spec.',
@@ -889,13 +893,13 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     const clips = listClipsInJson(rig.json);
     if (name) {
       const clip = clips.find(c => c.name === name);
-      if (!clip) throw new Error(`No clip named "${name}". This mesh has: ${clips.map(c => c.name).join(', ') || 'none'}.`);
+      if (!clip) throw new OperationError('INVALID_ARGUMENT', `No clip named "${name}". This mesh has: ${clips.map(c => c.name).join(', ') || 'none'}.`);
       return textResult({ assetId: asset.id, name: clip.name, duration: clip.duration, spec: clip.spec, note: clip.spec ? undefined : 'This clip was not made from a spec (imported or retargeted), so there is no spec to edit.' });
     }
     return textResult({ assetId: asset.id, clips: clips.map(c => ({ name: c.name, duration: c.duration, fromSpec: c.hasSpec, channels: c.channels })) });
   }));
 
-  server.registerTool('list_motion_library', {
+  registerOperation('list_motion_library', {
     title: 'List the reference motion library',
     description: 'List the bundled reference clips (mesh2motion, MIT) that a spec can borrow as its `base`: species human, fox, horse, bird, dragon, kaiju, '
       + 'shark, snake, spider, each with its clips and durations, plus the chains its skeleton has (so you can see how it will pair with your rig). '
@@ -920,7 +924,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return textResult({ library: out });
   }));
 
-  server.registerTool('publish_animation', {
+  registerOperation('publish_animation', {
     title: 'Save a clip to the animation library',
     description: 'Save one clip of a mesh (authored, retargeted or imported) to the app\'s custom animation library, with the skeleton it was made on. It then '
       + 'appears in the Mesh Editor Custom tab and can be applied to any other rigged mesh there. Does not change the mesh.',
@@ -933,7 +937,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     const { asset, rig } = await loadRigged(api, projectId, assetId);
     const clips = listClipsInJson(rig.json);
     const found = clips.find(c => c.name === clip);
-    if (!found) throw new Error(`No clip named "${clip}". This mesh has: ${clips.map(c => c.name).join(', ') || 'none'}.`);
+    if (!found) throw new OperationError('INVALID_ARGUMENT', `No clip named "${clip}". This mesh has: ${clips.map(c => c.name).join(', ') || 'none'}.`);
     const doc = buildLibraryDocument(rig, found.index);
     const libraryName = (name || `${asset.name || 'Mesh'} - ${clip}`).slice(0, 120);
     const saved = await api.apiJson('POST', '/animations/library', {
@@ -942,7 +946,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
     return textResult({ libraryId: saved?.animation?.id, name: libraryName, rigKey: doc.rigKey, bones: doc.bones.length, frames: doc.frameCount });
   }));
 
-  server.registerTool('delete_animation', {
+  registerOperation('delete_animation', {
     title: 'Remove an animation from a mesh',
     description: 'Remove one clip from a mesh, keeping the others. Saves a new version by default.',
     inputSchema: {
@@ -954,7 +958,7 @@ export function registerAnimationTools(server, { api, notifyMutation }) {
   }, guarded(async ({ projectId, assetId, name, saveMode = 'version' }) => {
     const { asset, buffer } = await loadRigged(api, projectId, assetId);
     const { buffer: out, removed } = deleteClip(buffer, name);
-    if (!removed) throw new Error(`No clip named "${name}" in this mesh.`);
+    if (!removed) throw new OperationError('INVALID_ARGUMENT', `No clip named "${name}" in this mesh.`);
     const saved = await saveVersion(api, asset, out, { saveMode });
     notifyMutation(projectId);
     return textResult({ sourceAssetId: asset.id, assetId: saved?.id ?? saved?.asset?.id ?? asset.id, removed: name, clips: listClips(out).map(c => c.name) });
